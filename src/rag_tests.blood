@@ -71,19 +71,74 @@ test "source_prefix filters search results" {
     assert hits[0].source == "src/auth.blood"
 }
 
-test "validate_url and link resolution handle safe and unsafe URLs" {
+test "validate_url and link resolution handle safe, relative, and unsafe URLs" {
     assert validate_url("https://example.com/docs")
-    assert validate_url("http://localhost:8080/page")
+    assert validate_url("http://example.com:8080/page")
     assert !validate_url("file:///etc/passwd")
     assert !validate_url("javascript:alert(1)")
     assert !validate_url("https://bad url.com")
+    assert !validate_url("https://user:pass@example.com/secret")
     assert url_origin("https://example.com/a/b?c=1") == "https://example.com"
     assert resolve_link("https://example.com/docs/intro", "/docs/api#top") == .Some("https://example.com/docs/api")
+    assert resolve_link("https://example.com/docs/intro", "api.html") == .Some("https://example.com/docs/api.html")
+    assert resolve_link("https://example.com/docs/intro", "./sub/page.html") == .Some("https://example.com/docs/sub/page.html")
+    assert resolve_link("https://example.com/docs/guides/intro", "../api.html#ref") == .Some("https://example.com/docs/api.html")
+    assert resolve_link("https://example.com/docs/intro", "mailto:hi@example.com") == .None
+    assert resolve_link("https://example.com/docs/intro", "javascript:void(0)") == .None
     assert resolve_link("https://example.com/docs/intro", "#local") == .None
+}
+
+test "validate_public_url blocks private, loopback, link-local, and integer IPs" {
+    assert validate_public_url("https://example.com/docs")
+    assert validate_public_url("https://8.8.8.8/")
+    assert !validate_public_url("http://localhost/admin")
+    assert !validate_public_url("http://sub.localhost/admin")
+    assert !validate_public_url("http://127.0.0.1:8080/")
+    assert !validate_public_url("http://10.0.0.1/")
+    assert !validate_public_url("http://172.16.5.4/")
+    assert !validate_public_url("http://192.168.1.1/")
+    assert !validate_public_url("http://169.254.169.254/latest/meta-data/")
+    assert !validate_public_url("http://0.0.0.0/")
+    assert !validate_public_url("http://100.64.0.1/")
+    assert !validate_public_url("http://[::1]:8080/")
+    assert !validate_public_url("http://[fd00::1]/")
+    assert !validate_public_url("http://[fe80::1]/")
+    assert !validate_public_url("http://2130706433/")
+    assert !validate_public_url("http://0x7f000001/")
+    assert !validate_public_url("http://0177.0.0.1/")
+    assert !validate_public_url("http://printer.local/")
+    assert !validate_public_url("http://api.internal/")
 }
 
 test "decode_entities decodes named and numeric entities" {
     assert decode_entities("A &amp; B &lt;tag&gt; &quot;ok&quot; &#39;hi&#39; &#x21;") == "A & B <tag> \"ok\" 'hi' !"
+}
+
+test "extract_html preserves text after script containing angle brackets" {
+    let html = r#"<!doctype html><html><head><title>Loop</title><script>for (var i = 0; i<n; i++) { if (a<b && c>d) {} }</script></head><body><p>After script content stays visible.</p><a href="api.html">API</a></body></html>"#
+    let page = extract_html(html, "https://example.com/docs/intro")
+    assert page.text.contains("After script content stays visible.")
+    assert !page.text.contains("var i = 0")
+    assert page.links.contains("https://example.com/docs/api.html")
+}
+
+test "is_own_state_file skips index and task files" {
+    assert is_own_state_file("C:/data/my_idx.json", "C:/data/my_idx.json", "C:/data/my_idx.json.tasks.json")
+    assert is_own_state_file("C:/data/my_idx.json.tasks.json", "C:/data/my_idx.json", "C:/data/my_idx.json.tasks.json")
+    assert is_own_state_file("notes/blood_rag_index.json", "other.json", "other.json.tasks.json")
+    assert !is_own_state_file("notes/guide.md", "C:/data/my_idx.json", "C:/data/my_idx.json.tasks.json")
+}
+
+test "is_path_allowed enforces allowed folders and blocks traversal" {
+    let allowed: Vec<str> = ["C:/docs", "C:/notes"]
+    assert is_path_allowed("C:/docs/guide.md", allowed.view_of())
+    assert is_path_allowed("C:/notes", allowed.view_of())
+    assert !is_path_allowed("C:/secrets/keys.txt", allowed.view_of())
+    assert !is_path_allowed("C:/docs/../secrets/keys.txt", allowed.view_of())
+    assert !is_path_allowed("C:/docs_other/file.md", allowed.view_of())
+    let empty: Vec<str> = []
+    assert is_path_allowed("notes/ok.md", empty.view_of())
+    assert !is_path_allowed("../outside.md", empty.view_of())
 }
 
 test "extract_html strips scripts and preserves headings, lists, and links" {

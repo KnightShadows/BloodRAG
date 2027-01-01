@@ -69,7 +69,9 @@ BloodRAG/
 - **Blood `0.0.30`** (pinned in [package.blood](package.blood))
 - **Git** (used by `blood pkg fetch` to download pinned `mcp`, `mcp.stdio`, and `jsonrpc` dependencies from `https://github.com/anomalyco/blood.git` at commit `8704d0f49fabf3baf8a403126b4621591b710abd`, locked in `package.lock`)
 - **`curl`** on `PATH` (used by `rag_fetch_url` and `rag_index_url` with native OS TLS; preinstalled on Windows 10/11, macOS, and most Linux distributions)
-- **Windows linker**: LLVM (`clang.exe` + `lld-link.exe`, e.g. `C:\Program Files\LLVM\bin`) and Visual Studio Build Tools C++ workload (MSVC CRT + Windows SDK)
+- **Linux**: **Clang 16+** (required for linking tests and binaries)
+- **macOS**: **Xcode Command Line Tools** (`xcode-select --install`)
+- **Windows**: LLVM (`clang.exe` + `lld-link.exe`, e.g. `C:\Program Files\LLVM\bin`) and Visual Studio Build Tools C++ workload (MSVC CRT + Windows SDK)
 
 ## Build & Test (Fresh Clone)
 
@@ -102,15 +104,15 @@ blood build blood_rag.main -o blood_rag.exe --offline
 
 ### Claude Code
 ```sh
-claude mcp add blood_rag -- C:/Users/sahil/OneDrive/Desktop/BloodRAG/blood_rag.exe --index C:/path/to/blood_rag_index.json
+claude mcp add blood_rag -- /path/to/blood_rag --index /path/to/blood_rag_index.json
 ```
 Or add a `.mcp.json` in your project root:
 ```json
 {
   "mcpServers": {
     "blood_rag": {
-      "command": "C:/Users/sahil/OneDrive/Desktop/BloodRAG/blood_rag.exe",
-      "args": ["--index", "C:/path/to/blood_rag_index.json"]
+      "command": "/path/to/blood_rag",
+      "args": ["--index", "/path/to/blood_rag_index.json"]
     }
   }
 }
@@ -119,8 +121,8 @@ Or add a `.mcp.json` in your project root:
 ### OpenAI Codex CLI (`~/.codex/config.toml`)
 ```toml
 [mcp_servers.blood_rag]
-command = "C:/Users/sahil/OneDrive/Desktop/BloodRAG/blood_rag.exe"
-args = ["--index", "C:/path/to/blood_rag_index.json"]
+command = "/path/to/blood_rag"
+args = ["--index", "/path/to/blood_rag_index.json"]
 ```
 
 ### LM Studio (`mcp.json`)
@@ -129,8 +131,8 @@ In LM Studio go to **Program → Install → Edit mcp.json** and add:
 {
   "mcpServers": {
     "blood_rag": {
-      "command": "C:/Users/sahil/OneDrive/Desktop/BloodRAG/blood_rag.exe",
-      "args": ["--index", "C:/path/to/blood_rag_index.json"]
+      "command": "/path/to/blood_rag",
+      "args": ["--index", "/path/to/blood_rag_index.json"]
     }
   }
 }
@@ -141,8 +143,8 @@ In LM Studio go to **Program → Install → Edit mcp.json** and add:
 {
   "mcpServers": {
     "blood_rag": {
-      "command": "C:/Users/sahil/OneDrive/Desktop/BloodRAG/blood_rag.exe",
-      "args": ["--index", "C:/path/to/blood_rag_index.json"]
+      "command": "/path/to/blood_rag",
+      "args": ["--index", "/path/to/blood_rag_index.json"]
     }
   }
 }
@@ -153,8 +155,8 @@ In LM Studio go to **Program → Install → Edit mcp.json** and add:
 {
   "mcpServers": {
     "blood_rag": {
-      "command": "C:/Users/sahil/OneDrive/Desktop/BloodRAG/blood_rag.exe",
-      "args": ["--index", "C:/path/to/blood_rag_index.json"]
+      "command": "/path/to/blood_rag",
+      "args": ["--index", "/path/to/blood_rag_index.json"]
     }
   }
 }
@@ -166,8 +168,8 @@ In LM Studio go to **Program → Install → Edit mcp.json** and add:
   "servers": {
     "blood_rag": {
       "type": "stdio",
-      "command": "C:/Users/sahil/OneDrive/Desktop/BloodRAG/blood_rag.exe",
-      "args": ["--index", "C:/path/to/blood_rag_index.json"]
+      "command": "/path/to/blood_rag",
+      "args": ["--index", "/path/to/blood_rag_index.json"]
     }
   }
 }
@@ -175,9 +177,9 @@ In LM Studio go to **Program → Install → Edit mcp.json** and add:
 
 ### Any Other MCP Client (Generic stdio)
 - **Transport**: `stdio`
-- **Command**: `C:/Users/sahil/OneDrive/Desktop/BloodRAG/blood_rag.exe`
-- **Args**: `["--index", "C:/path/to/blood_rag_index.json"]`
-- **Optional env**: `BLOOD_RAG_INDEX=C:/path/to/blood_rag_index.json`
+- **Command**: `/path/to/blood_rag` (or `blood_rag.exe` on Windows)
+- **Args**: `["--index", "/path/to/blood_rag_index.json"]`
+- **Optional env**: `BLOOD_RAG_INDEX=/path/to/blood_rag_index.json`
 
 ## Use Cases
 

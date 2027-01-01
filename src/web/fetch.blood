@@ -1,4 +1,4 @@
-/// Safe HTTP/HTTPS web fetching using system `curl` (no shell interpolation).
+/// Safe HTTP/HTTPS web fetching using system `curl` (no shell, `--globoff`, manual redirect checks).
 namespace blood_rag
 
 /// Default maximum response size fetched from a URL (2 MiB).
@@ -7,8 +7,11 @@ pub const DEFAULT_MAX_WEB_BYTES: u64 = 2_097_152
 /// Default per-URL fetch timeout in seconds.
 pub const DEFAULT_WEB_TIMEOUT_SECS: u64 = 20
 
-/// Marker injected by curl `--write-out` to separate response body from content-type.
-const CT_MARKER: str = "\n__BLOOD_RAG_CT__:"
+/// Maximum number of HTTP redirects followed manually per fetch.
+pub const MAX_REDIRECTS: u64 = 5
+
+/// Marker injected by curl `--write-out` to separate response body from metadata.
+const META_MARKER: str = "\n__BLOOD_RAG_META__:"
 
 /// Raw fetched HTTP/HTTPS response.
 @derive(Eq, Show)
@@ -23,6 +26,8 @@ pub struct FetchResult {
 @derive(Copy, Eq, Show)
 pub enum FetchError.Kind {
     InvalidUrl
+    BlockedAddress
+    TooManyRedirects
     HttpFailed
     InvalidUtf8
     EmptyBody
@@ -35,39 +40,28 @@ pub struct FetchError {
     pub message: str
 }
 
-/// Fetches a URL using `curl` with direct argv execution (no shell), redirects, gzip, and caps.
-pub fn fetch_url(
+/// Fetches a single URL without following redirects automatically, returning
+/// `(status_code, content_type, redirect_url, body)`.
+fn fetch_once(
     url: str,
-    max_bytes: u64 = DEFAULT_MAX_WEB_BYTES,
-    timeout_secs: u64 = DEFAULT_WEB_TIMEOUT_SECS,
-) -> FetchResult needs { std.sys.Process } fails { FetchError } {
-    if !validate_url(url) {
-        fail FetchError {
-            kind: .InvalidUrl,
-            message: "only valid http:// and https:// URLs are allowed",
-        }
-    }
-    let clamped_bytes = std.num.clamp(max_bytes, 1_024, 10_485_760)
-    let clamped_timeout = std.num.clamp(timeout_secs, 2, 120)
-
+    max_bytes: u64,
+    timeout_secs: u64,
+) -> (u64, str, str, str) needs { std.sys.Process } fails { FetchError } {
     let cmd: std.sys.Command = std.sys.command("curl")
     std.sys.arg(mut cmd, "--silent")
     std.sys.arg(mut cmd, "--show-error")
-    std.sys.arg(mut cmd, "--fail")
-    std.sys.arg(mut cmd, "--location")
+    std.sys.arg(mut cmd, "--globoff")
     std.sys.arg(mut cmd, "--compressed")
     std.sys.arg(mut cmd, "--proto")
     std.sys.arg(mut cmd, "=http,https")
-    std.sys.arg(mut cmd, "--max-redirs")
-    std.sys.arg(mut cmd, "5")
     std.sys.arg(mut cmd, "--max-time")
-    std.sys.arg(mut cmd, "${clamped_timeout}")
+    std.sys.arg(mut cmd, "${timeout_secs}")
     std.sys.arg(mut cmd, "--max-filesize")
-    std.sys.arg(mut cmd, "${clamped_bytes}")
+    std.sys.arg(mut cmd, "${max_bytes}")
     std.sys.arg(mut cmd, "--user-agent")
     std.sys.arg(mut cmd, "blood_rag/0.2.0 (local-ai-mcp)")
     std.sys.arg(mut cmd, "--write-out")
-    std.sys.arg(mut cmd, "${CT_MARKER}%{content_type}")
+    std.sys.arg(mut cmd, "${META_MARKER}%{http_code}\n%{content_type}\n%{redirect_url}")
     std.sys.arg(mut cmd, url)
 
     let output = try {
@@ -87,26 +81,96 @@ pub fn fetch_url(
     }
 
     let raw = output.stdout
+    let found_pos: Option<u64> = try raw.find(META_MARKER)
     let body = raw.clone()
+    let status: u64 = 200
     let content_type = ""
-    let found_pos: Option<u64> = try raw.find(CT_MARKER)
+    let redirect_url = ""
     if found_pos is .Some(pos) {
         body = raw[0..pos].clone()
-        content_type = raw[pos + CT_MARKER.len()..raw.len()].trim().clone()
-    }
-    if body.trim().is_empty() {
-        fail FetchError {
-            kind: .EmptyBody,
-            message: "fetched page returned empty content",
+        let meta = raw[pos + META_MARKER.len()..raw.len()].lines()
+        if meta.len() >= 1 {
+            let parsed: Option<u64> = try std.num.parse_u64(meta[0].trim())
+            if parsed is .Some(code) {
+                status = code
+            }
+        }
+        if meta.len() >= 2 {
+            content_type = meta[1].trim().clone()
+        }
+        if meta.len() >= 3 {
+            redirect_url = meta[2].trim().clone()
         }
     }
-    let is_html = looks_like_html(content_type, body)
-    FetchResult {
-        url: url.clone(),
-        content_type,
-        body: body.clone(),
-        is_html,
+    (status, content_type, redirect_url, body)
+}
+
+/// Fetches a public HTTP/HTTPS URL using `curl` with `--globoff` and manual redirect validation.
+/// Private/loopback/link-local addresses are blocked both before the first request and after
+/// every redirect hop.
+pub fn fetch_url(
+    url: str,
+    max_bytes: u64 = DEFAULT_MAX_WEB_BYTES,
+    timeout_secs: u64 = DEFAULT_WEB_TIMEOUT_SECS,
+) -> FetchResult needs { std.sys.Process } fails { FetchError } {
+    let clamped_bytes = std.num.clamp(max_bytes, 1_024, 10_485_760)
+    let clamped_timeout = std.num.clamp(timeout_secs, 2, 120)
+
+    let current = url.trim().clone()
+    let hops: u64 = 0
+    while true {
+        if !validate_url(current) {
+            fail FetchError {
+                kind: .InvalidUrl,
+                message: "only valid http:// and https:// URLs without userinfo are allowed",
+            }
+        }
+        if is_private_or_local_host(url_host(current)) {
+            fail FetchError {
+                kind: .BlockedAddress,
+                message: "blocked private or local address: ${url_host(current)}",
+            }
+        }
+        let (status, content_type, redirect_url, body) = fetch_once(current, clamped_bytes, clamped_timeout)?
+        if status >= 300 && status < 400 && !redirect_url.is_empty() {
+            if hops >= MAX_REDIRECTS {
+                fail FetchError {
+                    kind: .TooManyRedirects,
+                    message: "exceeded maximum redirect count (${MAX_REDIRECTS})",
+                }
+            }
+            let next = match resolve_link(current, redirect_url) {
+                .Some(n) => n,
+                .None => fail FetchError {
+                    kind: .InvalidUrl,
+                    message: "invalid redirect target: ${redirect_url}",
+                },
+            }
+            current = move next
+            hops = hops + 1
+            continue
+        }
+        if status >= 400 {
+            fail FetchError {
+                kind: .HttpFailed,
+                message: "HTTP ${status} fetching ${current}",
+            }
+        }
+        if body.trim().is_empty() {
+            fail FetchError {
+                kind: .EmptyBody,
+                message: "fetched page returned empty content",
+            }
+        }
+        let is_html = looks_like_html(content_type, body)
+        return FetchResult {
+            url: current.clone(),
+            content_type,
+            body: body.clone(),
+            is_html,
+        }
     }
+    fail FetchError { kind: .HttpFailed, message: "unreachable" }
 }
 
 /// Converts a `FetchResult` into cleaned text/Markdown, title, and discovered links.

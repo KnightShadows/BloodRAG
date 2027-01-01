@@ -9,7 +9,7 @@ pub const DEFAULT_INDEX_PATH: str = "blood_rag_index.json"
 
 /// Prints CLI usage to stdout.
 fn print_usage() needs { std.sys.Stdio } {
-    let msg = "blood_rag v${SERVER_VERSION} - local RAG + web extraction + task MCP server (stdio)\n\nUsage:\n  blood_rag [--index PATH]            Start MCP stdio server\n  blood_rag --print-config CLIENT     Print MCP config snippet\n  blood_rag --version                 Print version\n  blood_rag --help                    Print this help\n\nClients for --print-config:\n  claude-code | codex | lmstudio | claude-desktop | cursor | vscode | generic\n\nEnvironment:\n  BLOOD_RAG_INDEX   Default index file path (overridden by --index)\n"
+    let msg = "blood_rag v${SERVER_VERSION} - local RAG + web extraction + task MCP server (stdio)\n\nUsage:\n  blood_rag [--index PATH] [--allow-dir DIR]...  Start MCP stdio server\n  blood_rag --print-config CLIENT                Print MCP config snippet\n  blood_rag --version                            Print version\n  blood_rag --help                               Print this help\n\nClients for --print-config:\n  claude-code | codex | lmstudio | claude-desktop | cursor | vscode | generic\n\nEnvironment:\n  BLOOD_RAG_INDEX       Default index file path (overridden by --index)\n  BLOOD_RAG_ALLOW_DIRS  Allowed root folders for rag_index_path (';' on Windows, ':' on POSIX)\n"
     let _ = try std.sys.Stdio.write_out(msg)
 }
 
@@ -66,10 +66,48 @@ fn resolve_index_path(args: [str]) -> str needs { std.sys.Env } {
     DEFAULT_INDEX_PATH
 }
 
+/// Resolves allowed directories for `rag_index_path` from `--allow-dir` flags or `BLOOD_RAG_ALLOW_DIRS`.
+fn resolve_allowed_dirs(args: [str]) -> Vec<str> needs { std.sys.Env } {
+    let dirs: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a == "--allow-dir" && i + 1 < args.len() {
+            let d = args[i + 1].trim()
+            if !d.is_empty() {
+                dirs.push(d.clone())
+            }
+            i = i + 2
+            continue
+        }
+        if a.starts_with("--allow-dir=") && a.len() > 12 {
+            let d = a[12..a.len()].trim()
+            if !d.is_empty() {
+                dirs.push(d.clone())
+            }
+        }
+        i = i + 1
+    }
+    if dirs.is_empty() {
+        if std.sys.Env.var("BLOOD_RAG_ALLOW_DIRS") is .Some(raw) {
+            let sep = if std.os.target() is .Windows { ";" } else { ":" }
+            let parts = raw.split(sep)
+            for k in 0..parts.len() {
+                let d = parts[k].trim()
+                if !d.is_empty() {
+                    dirs.push(d.clone())
+                }
+            }
+        }
+    }
+    dirs
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
         let index_path = resolve_index_path(args.view_of())
+        let allowed_dirs = resolve_allowed_dirs(args.view_of())
 
         // Handle CLI utility flags before starting the MCP stdio loop.
         let i: u64 = 0
@@ -137,7 +175,7 @@ pub fn main() -> u8 {
             while runner.next(mut session)? is .Some(event) {
                 match move event {
                     .CallTool(call) => {
-                        let result = handle_tool_call(mut store, mut tasks, call)
+                        let result = handle_tool_call(mut store, mut tasks, allowed_dirs.view_of(), call)
                         let _ = session.reply_tool(call.id, move result)
                     }
                     _ => ()
