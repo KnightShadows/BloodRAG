@@ -30,8 +30,15 @@ jobs:
           curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-x86_64.tar.gz -o /tmp/blood.tar.gz
           echo "634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab  /tmp/blood.tar.gz" | sha256sum -c -
           mkdir -p "$HOME/.blood"
-          tar -xzf /tmp/blood.tar.gz -C "$HOME/.blood" --strip-components=1
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          tar -xzf /tmp/blood.tar.gz -C "$HOME/.blood"
+          BLOOD_BIN="$(find "$HOME/.blood" -name blood -type f | head -n 1)"
+          if [ -z "$BLOOD_BIN" ]; then
+            echo "blood binary not found in archive:"
+            find "$HOME/.blood" -maxdepth 3
+            exit 1
+          fi
+          chmod +x "$BLOOD_BIN"
+          echo "$(dirname "$BLOOD_BIN")" >> "$GITHUB_PATH"
 
       - name: Install Blood 0.0.30 (Windows)
         if: runner.os == 'Windows'
