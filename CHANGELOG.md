@@ -2,7 +2,7 @@
 
 All notable changes to `blood_rag` are documented here.
 
-## Unreleased (Phase 4 & 5 prep)
+## v0.3.0 (pre-release)
 
 ### Fixed
 - Separate tokens on Unicode punctuation and spaces (em-dash `—`, curly quotes `“”`/`‘’`, NBSP, Bengali `।`/`॥`, CJK and fullwidth punctuation) instead of sticking them to words.

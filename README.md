@@ -1,4 +1,4 @@
-# blood_rag (v0.2.0)
+# blood_rag (v0.3.0 pre-release)
 
 A fast, local-first **code & docs RAG + web extraction MCP server** written in [Blood](https://github.com/anomalyco/blood).
 
@@ -10,10 +10,13 @@ Plug it straight into any local AI client that supports MCP over **stdio** (Clau
    - Linux: `blood_rag-linux-x86_64` (`chmod +x`)
    - Windows: `blood_rag-windows-x86_64.exe`
    - Verify its checksum against `SHA256SUMS.txt`.
-2. **Generate your client config** using the binary itself:
+2. **Generate your client config** using the downloaded binary:
    ```sh
-   ./blood_rag --print-config claude-code --index ./blood_rag_index.json
-   # or: codex | lmstudio | claude-desktop | cursor | vscode | generic
+   # Linux
+   ./blood_rag-linux-x86_64 --print-config claude-code --index ./blood_rag_index.json
+   # Windows (PowerShell)
+   .\blood_rag-windows-x86_64.exe --print-config claude-code --index .\blood_rag_index.json
+   # clients: claude-code | codex | lmstudio | claude-desktop | cursor | vscode | generic
    ```
 3. **Paste it into your MCP client** and restart the client.
 4. **Index a folder and search**:

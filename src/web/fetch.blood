@@ -59,7 +59,7 @@ fn fetch_once(
     std.sys.arg(mut cmd, "--max-filesize")
     std.sys.arg(mut cmd, "${max_bytes}")
     std.sys.arg(mut cmd, "--user-agent")
-    std.sys.arg(mut cmd, "blood_rag/0.2.0 (local-ai-mcp)")
+    std.sys.arg(mut cmd, "blood_rag/0.3.0 (local-ai-mcp)")
     std.sys.arg(mut cmd, "--write-out")
     std.sys.arg(mut cmd, "${META_MARKER}%{http_code}\n%{content_type}\n%{redirect_url}")
     std.sys.arg(mut cmd, url)
