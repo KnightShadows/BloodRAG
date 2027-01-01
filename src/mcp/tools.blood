@@ -590,7 +590,8 @@ pub fn handle_tool_call(
                     skipped = skipped + 1
                 }
             }
-            // Remove previously indexed files under this directory that no longer exist on disk.
+            // Remove previously indexed files under this directory ONLY if they no longer exist on disk.
+            // This prevents partial scans (`max_files`) or unreadable subfolders from pruning valid files.
             if st.kind is .Dir {
                 let root_norm = normalize_for_cmp(args.path)
                 let to_remove: Vec<str> = []
@@ -598,7 +599,10 @@ pub fn handle_tool_call(
                     let src = store.sources[i].source
                     let src_norm = normalize_for_cmp(src)
                     if src_norm.starts_with("${root_norm}/") && !seen_norm.contains(src_norm) {
-                        to_remove.push(src.clone())
+                        let exists_opt: Option<bool> = try std.sys.Fs.exists(src)
+                        if exists_opt is .Some(false) {
+                            to_remove.push(src.clone())
+                        }
                     }
                 }
                 for i in 0..to_remove.len() {

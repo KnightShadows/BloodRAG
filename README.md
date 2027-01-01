@@ -11,6 +11,10 @@ Plug it straight into any local AI client that supports MCP over **stdio** (Clau
 - **Persistent Local Task Tracker**: Lightweight task store (`<index_path>.tasks.json`) so local AI agents can create, filter, update, and complete tasks across sessions.
 - **Dual-Era MCP Support**: Built on Blood's first-party `mcp` + `mcp.stdio` packages (`2025-06-18`, `2025-11-25`, and `2026-07-28`).
 - **Atomic Persistence**: Both the RAG index (`--index PATH` or `BLOOD_RAG_INDEX`, default `blood_rag_index.json`) and task store save atomically to disk.
+- **Safety notes**:
+  - Give each concurrent MCP client its own `--index` file (concurrent writes to the same file are not yet coordinated with exclusive OS locking).
+  - Pass `--allow-dir DIR` (or set `BLOOD_RAG_ALLOW_DIRS`) to restrict `rag_index_path` to specific folders; without it, any path without `..` is accepted.
+  - Web fetching blocks private/local IP literals and shorthand/mapped/encoded bypasses (including after redirects). DNS-based rebinding protection (e.g. `127.0.0.1.nip.io` via `curl --resolve`) is still planned.
 
 ## MCP Tools (13)
 
