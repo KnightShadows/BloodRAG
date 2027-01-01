@@ -105,6 +105,8 @@ pub struct IndexTextResponse {
 pub struct IndexPathResponse {
     pub path: str
     pub files_indexed: u64
+    pub files_unchanged: u64
+    pub files_removed: u64
     pub files_skipped: u64
     pub chunks_indexed: u64
     pub errors: Vec<str>
@@ -528,10 +530,14 @@ pub fn handle_tool_call(
                 _ => return mcp.Tool.Result.error("'${args.path}' is neither a file nor a directory"),
             }
             let files_indexed: u64 = 0
+            let files_unchanged: u64 = 0
+            let files_removed: u64 = 0
             let chunks_indexed: u64 = 0
+            let seen_norm = Set.new<str>()
             let now_ns = std.time.wall_ns()
             for i in 0..files.len() {
                 let fp = files[i]
+                let _ = seen_norm.insert(normalize_for_cmp(fp))
                 let fst = match try std.sys.Fs.stat(fp) {
                     .Ok(s) => s,
                     .Err(err) => {
@@ -542,6 +548,10 @@ pub fn handle_tool_call(
                 }
                 if fst.len > MAX_FILE_BYTES {
                     skipped = skipped + 1
+                    continue
+                }
+                if store.is_unchanged(fp, fst.len, fst.modified.ns) {
+                    files_unchanged = files_unchanged + 1
                     continue
                 }
                 let content_opt: Option<str> = try std.sys.Fs.read_text(fp)
@@ -570,6 +580,8 @@ pub fn handle_tool_call(
                     chunk_size,
                     overlap,
                     now_ns,
+                    fst.len,
+                    fst.modified.ns,
                 )
                 if added > 0 {
                     files_indexed = files_indexed + 1
@@ -578,7 +590,23 @@ pub fn handle_tool_call(
                     skipped = skipped + 1
                 }
             }
-            if files_indexed > 0 {
+            // Remove previously indexed files under this directory that no longer exist on disk.
+            if st.kind is .Dir {
+                let root_norm = normalize_for_cmp(args.path)
+                let to_remove: Vec<str> = []
+                for i in 0..store.sources.len() {
+                    let src = store.sources[i].source
+                    let src_norm = normalize_for_cmp(src)
+                    if src_norm.starts_with("${root_norm}/") && !seen_norm.contains(src_norm) {
+                        to_remove.push(src.clone())
+                    }
+                }
+                for i in 0..to_remove.len() {
+                    let _ = store.remove_source(to_remove[i])
+                    files_removed = files_removed + 1
+                }
+            }
+            if files_indexed > 0 || files_removed > 0 {
                 if persist_rag_or_error(store) is .Some(msg) {
                     return mcp.Tool.Result.error(msg)
                 }
@@ -586,6 +614,8 @@ pub fn handle_tool_call(
             json_text_result(IndexPathResponse {
                 path: args.path,
                 files_indexed,
+                files_unchanged,
+                files_removed,
                 files_skipped: skipped,
                 chunks_indexed,
                 errors,

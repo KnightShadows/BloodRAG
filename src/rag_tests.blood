@@ -203,6 +203,30 @@ test "persistence round-trips through json on disk" {
     }
 }
 
+test "incremental upsert and remove keep stats and unchanged check exact" {
+    let store = RagStore.new("mem.json")
+    let _ = store.upsert_text("a.md", "A", "alpha beta gamma", DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_OVERLAP, 1, 100, 5000)
+    let _ = store.upsert_text("b.md", "B", "alpha delta", DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_OVERLAP, 2, 200, 6000)
+    assert store.is_unchanged("a.md", 100, 5000)
+    assert !store.is_unchanged("a.md", 101, 5000)
+    assert !store.is_unchanged("a.md", 100, 5001)
+    assert !store.is_unchanged("missing.md", 100, 5000)
+
+    let s1 = store.stats()
+    assert s1.source_count == 2
+    assert s1.chunk_count == 2
+    assert s1.unique_terms == 4
+
+    // Remove a.md: beta and gamma disappear, alpha remains from b.md.
+    let _ = store.remove_source("a.md")
+    let s2 = store.stats()
+    assert s2.source_count == 1
+    assert s2.chunk_count == 1
+    assert s2.unique_terms == 2
+    assert store.search("beta").len() == 0
+    assert store.search("alpha").len() == 1
+}
+
 test "build_catalog creates valid mcp catalog" {
     let catalog = build_catalog()?
     let cfg = mcp.Session.Config.new("blood_rag", "0.2.0")
