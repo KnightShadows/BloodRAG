@@ -39,6 +39,31 @@ Plug it straight into any local AI client that supports MCP over **stdio** (Clau
 | `task_update` | Update a task's `status`, `title`, or `notes` by `id`. |
 | `task_delete` | Delete a task by `id`. |
 
+## Project Structure
+
+```text
+BloodRAG/
+├── .github/workflows/ci.yml   # Linux & Windows CI (fetch, check, test, build)
+├── src/
+│   ├── main.blood             # Entry point, CLI flags, MCP stdio loop
+│   ├── core/
+│   │   ├── chunker.blood      # Tokenizer, stopwords, overlapping chunker
+│   │   └── store.blood        # Persistent Okapi BM25 index store
+│   ├── web/
+│   │   ├── extract.blood      # HTML-to-text/Markdown extractor & URL validator
+│   │   └── fetch.blood        # Safe curl-based HTTP/HTTPS fetcher
+│   ├── tasks/
+│   │   └── store.blood        # Persistent local task store
+│   ├── mcp/
+│   │   └── tools.blood        # MCP Catalog schemas & tool handlers
+│   └── rag_tests.blood        # Test suite
+├── package.blood              # Manifest (Blood 0.0.30, pinned git deps)
+├── package.lock               # Verified dependency lockfile
+├── AGENTS.md
+├── LICENSE
+└── README.md
+```
+
 ## Requirements
 
 - **Blood `0.0.30`** (pinned in [package.blood](package.blood))
