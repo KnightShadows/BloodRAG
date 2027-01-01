@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to `blood_rag` are documented here.
+
+## Unreleased (Phase 4 & 5 prep)
+
+### Fixed
+- Separate tokens on Unicode punctuation and spaces (em-dash `—`, curly quotes `“”`/`‘’`, NBSP, Bengali `।`/`॥`, CJK and fullwidth punctuation) instead of sticking them to words.
+- Bump `INDEX_VERSION` to `3` and clear cached `(file_size, file_mtime_ns)` stamps when loading an older index version so the next `rag_index_path` re-indexes files automatically with the updated tokenizer.
+- Block all IPv6 literals, shorthand/integer/hex/octal IPv4 bypasses, `%` in hostnames, and embedded userinfo in web fetch URLs (including after redirects).
+- Prevent partial scans (`max_files`) or unreadable folders from pruning valid files from the index by verifying `std.sys.Fs.exists()` before removing.
+- Fix HTML `<script>`/`<style>`/`<noscript>`/`<template>` parsing when bodies contain `<` (e.g. `i<n`).
+- Resolve relative HTML links (`api.html`, `./sub/page.html`, `../page.html`) against the base URL directory.
+- Pass `--globoff` to `curl`.
+
+### Added
+- camelCase and snake_case identifier splitting (keeping full symbol tokens too).
+- Hard chunk length cap on oversized single lines, splitting safely on UTF-8 char boundaries.
+- Incremental BM25 `doc_freq` / `total_tokens` updates, skip unchanged files, and delete-pruning in `rag_index_path`.
+- `--allow-dir DIR` / `BLOOD_RAG_ALLOW_DIRS` path restriction and `..` traversal rejection.
+- `--print-config <client>`, `--help`, and `--version` CLI flags.
+- Reproducible benchmark script (`scripts/bench.ps1`) and 35-question eval set (`eval/questions.json`, `eval/RESULTS.md`, `scripts/eval.ps1`).
+- Linux & Windows CI workflow (`.github/workflows/ci.yml`) and release artifact workflow (`.github/workflows/release.yml`).
+
+### Benchmarks & Eval
+- 100 / 1,000 / 10,000-file benchmark published in `README.md`.
+- 35-question eval improved from **65.7% Top-1 / 91.4% Top-5** to **82.9% Top-1 / 97.1% Top-5**.
+
+## v0.2.0
+- Initial MCP stdio server in Blood with BM25 local RAG, HTML-to-text web extraction, and persistent local task tracker (13 tools).

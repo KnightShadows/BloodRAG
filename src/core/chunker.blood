@@ -19,13 +19,33 @@ pub struct TextChunk {
     pub text: str
 }
 
-/// Checks whether a byte is part of an indexed token (ASCII letters, digits, underscore, or UTF-8 non-ASCII).
-fn is_token_byte(b: u8) -> bool {
-    (b >= 97 && b <= 122)
-        || (b >= 65 && b <= 90)
-        || (b >= 48 && b <= 57)
-        || b == 95
-        || b >= 128
+/// Returns true if a Unicode code point is whitespace or punctuation that should separate tokens.
+fn is_unicode_separator(cp: u32) -> bool {
+    // NBSP, guillemets, middle dot, inverted punctuation
+    if cp == 0x00A0 || cp == 0x00AB || cp == 0x00BB || cp == 0x00B7 || cp == 0x00A1 || cp == 0x00BF {
+        return true
+    }
+    // Bengali / Devanagari danda & double danda (`।`, `॥`)
+    if cp == 0x0964 || cp == 0x0965 {
+        return true
+    }
+    // General Punctuation (em-dash `—`, en-dash `–`, curly quotes `‘’“”`, ellipsis `…`, spaces)
+    if cp >= 0x2000 && cp <= 0x206F {
+        return true
+    }
+    // CJK Symbols & Punctuation (`　`, `、`, `。`, `「`, `」`, etc.)
+    if cp >= 0x3000 && cp <= 0x303F {
+        return true
+    }
+    // Fullwidth ASCII punctuation variants (`！`, `，`, `．`, `：`, `？`, etc.)
+    if (cp >= 0xFF01 && cp <= 0xFF0F)
+        || (cp >= 0xFF1A && cp <= 0xFF20)
+        || (cp >= 0xFF3B && cp <= 0xFF40)
+        || (cp >= 0xFF5B && cp <= 0xFF65)
+    {
+        return true
+    }
+    false
 }
 
 fn is_upper_ascii(b: u8) -> bool {
@@ -144,7 +164,8 @@ fn emit_identifier(raw: str, mut out: Vec<str>) {
     }
 }
 
-/// Tokenizes text into normalized lowercase tokens with camelCase and snake_case splitting.
+/// Tokenizes text into normalized lowercase tokens with camelCase/snake_case splitting
+/// and Unicode punctuation/whitespace separation (em-dash, curly quotes, Bengali `।`, etc.).
 pub fn tokenize(text: str) -> Vec<str> {
     let out: Vec<str> = []
     let buf = std.bytes.Bytes.new()
@@ -152,10 +173,10 @@ pub fn tokenize(text: str) -> Vec<str> {
     let i: u64 = 0
     while i < len {
         let b = text.byte(i)
-        if is_token_byte(b) {
-            buf.push_byte(b)
-        } else {
-            if !buf.is_empty() {
+        if b < 128 {
+            if is_upper_ascii(b) || is_lower_ascii(b) || is_digit_ascii(b) || b == 95 {
+                buf.push_byte(b)
+            } else if !buf.is_empty() {
                 let raw = match try buf.to_str() {
                     .Ok(s) => s,
                     .Err(_) => "",
@@ -163,8 +184,28 @@ pub fn tokenize(text: str) -> Vec<str> {
                 buf.clear()
                 emit_identifier(raw, mut out)
             }
+            i = i + 1
+        } else {
+            let dec = std.text.decode_char(text, i)
+            let cp: u32 = dec.c
+            let step = if dec.len == 0 { 1 } else { dec.len }
+            let end = std.num.min(i + step, len)
+            if is_unicode_separator(cp) {
+                if !buf.is_empty() {
+                    let raw = match try buf.to_str() {
+                        .Ok(s) => s,
+                        .Err(_) => "",
+                    }
+                    buf.clear()
+                    emit_identifier(raw, mut out)
+                }
+            } else {
+                for k in i..end {
+                    buf.push_byte(text.byte(k))
+                }
+            }
+            i = end
         }
-        i = i + 1
     }
     if !buf.is_empty() {
         let raw = match try buf.to_str() {

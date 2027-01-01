@@ -1,8 +1,24 @@
 # blood_rag (v0.2.0)
 
-A fast, local-first **RAG + Web Extraction + Task Management MCP extension** written in [Blood](https://github.com/anomalyco/blood).
+A fast, local-first **code & docs RAG + web extraction MCP server** written in [Blood](https://github.com/anomalyco/blood).
 
-Plug it straight into any local AI client that supports MCP over **stdio** (Claude Desktop, Cursor, Antigravity, LM Studio, etc.) — no API keys, no external vector database, and no background daemon required.
+Plug it straight into any local AI client that supports MCP over **stdio** (Claude Code, Codex, LM Studio, Claude Desktop, Cursor, VS Code) — no API keys, no external vector database, and no background daemon required.
+
+## 5-Minute Quick Start
+
+1. **Get the binary** from [Releases](https://github.com/KnightShadows/BloodRAG/releases) (or [build from source](#build--test-fresh-clone)):
+   - Linux: `blood_rag-linux-x86_64` (`chmod +x`)
+   - Windows: `blood_rag-windows-x86_64.exe`
+   - Verify its checksum against `SHA256SUMS.txt`.
+2. **Generate your client config** using the binary itself:
+   ```sh
+   ./blood_rag --print-config claude-code --index ./blood_rag_index.json
+   # or: codex | lmstudio | claude-desktop | cursor | vscode | generic
+   ```
+3. **Paste it into your MCP client** and restart the client.
+4. **Index a folder and search**:
+   - *"Index `/path/to/my-project` with `rag_index_path`."*
+   - *"Search my index for authentication middleware using `rag_search`."*
 
 ## What's Included
 

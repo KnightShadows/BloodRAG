@@ -233,8 +233,8 @@ test "incremental upsert and remove keep stats and unchanged check exact" {
     assert store.search("alpha").len() == 1
 }
 
-test "tokenize splits camelCase, snake_case, and keeps Unicode tokens" {
-    let toks = tokenize("parseHttpURL floor_char_boundary café résumé 日本語")
+test "tokenize splits camelCase, snake_case, and separates Unicode punctuation" {
+    let toks = tokenize("parseHttpURL floor_char_boundary café résumé 日本語 search—fast “quoted” ‘single’ বাংলা।পাঠ")
     assert toks.contains("parse")
     assert toks.contains("http")
     assert toks.contains("url")
@@ -245,6 +245,26 @@ test "tokenize splits camelCase, snake_case, and keeps Unicode tokens" {
     assert toks.contains("café")
     assert toks.contains("résumé")
     assert toks.contains("日本語")
+    assert toks.contains("search")
+    assert toks.contains("fast")
+    assert toks.contains("quoted")
+    assert toks.contains("single")
+    assert toks.contains("বাংলা")
+    assert toks.contains("পাঠ")
+}
+
+test "loading older index version invalidates cached file stamps to force reindex" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("blood_rag_ver")?
+        defer {
+            let _ = try std.r#test.TempDir.close(move dir)
+        }
+        let idx_path = std.path.join(dir.path(), "old.json")
+        let old_json = r#"{"version":2,"next_chunk_id":2,"chunks":[{"id":1,"source":"a.md","title":"A","chunk_index":0,"start_line":1,"end_line":1,"text":"hello","token_count":1}],"sources":[{"source":"a.md","title":"A","chunk_count":1,"char_count":5,"updated_ns":1,"file_size":5,"file_mtime_ns":999}]}"#
+        std.sys.write_text(idx_path, old_json)?
+        let reloaded = RagStore.load_or_new(idx_path)?
+        assert !reloaded.is_unchanged("a.md", 5, 999)
+    }
 }
 
 test "chunk_text caps oversized single line on utf8 boundaries" {
