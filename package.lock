@@ -1,0 +1,31 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "jsonrpc"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "8704d0f49fabf3baf8a403126b4621591b710abd"
+      hash: "blake3:245700435de6d6a1007a35778e382963ac56afad661491534338b2658ca22230"
+      path: "pkg/jsonrpc"
+    }
+    LockedDep {
+      name: "mcp"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "8704d0f49fabf3baf8a403126b4621591b710abd"
+      hash: "blake3:2ae1883fbeb0096e997cc85c566daa7c2c6324576ad78b0d90c57f07535d5155"
+      path: "pkg/mcp"
+      deps: ["jsonrpc"]
+    }
+    LockedDep {
+      name: "mcp.stdio"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "8704d0f49fabf3baf8a403126b4621591b710abd"
+      hash: "blake3:99a4975a94fe555080e04c762fb72586a0948404fafee9a763a2ee88245855c8"
+      path: "pkg/mcp/stdio"
+      deps: ["mcp"]
+      caps: [.Stdio]
+    }
+  ]
+}

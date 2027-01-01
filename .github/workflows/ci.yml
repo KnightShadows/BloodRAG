@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  test-and-build:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            bin: blood_rag
+          - os: windows-latest
+            bin: blood_rag.exe
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Blood 0.0.30 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-x86_64-unknown-linux-gnu.tar.gz -o /tmp/blood.tar.gz
+          mkdir -p "$HOME/.blood"
+          tar -xzf /tmp/blood.tar.gz -C "$HOME/.blood" --strip-components=1
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Install Blood 0.0.30 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = "$env:TEMP\blood.zip"
+          Invoke-WebRequest -Uri "https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-x86_64-pc-windows-msvc.zip" -OutFile $zip
+          $dest = "$env:LOCALAPPDATA\blood-toolchain"
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          $bin = (Get-ChildItem -Path $dest -Filter "blood.exe" -Recurse | Select-Object -First 1).DirectoryName
+          Add-Content -Path $env:GITHUB_PATH -Value $bin
+
+      - name: Verify toolchain and curl
+        shell: bash
+        run: |
+          blood --version
+          curl --version | head -n 1
+
+      - name: Fetch locked dependencies
+        run: blood pkg fetch
+
+      - name: Check
+        run: blood check --offline
+
+      - name: Test
+        run: blood test --offline
+
+      - name: Build
+        run: blood build blood_rag.main -o ${{ matrix.bin }} --offline

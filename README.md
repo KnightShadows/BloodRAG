@@ -39,13 +39,35 @@ Plug it straight into any local AI client that supports MCP over **stdio** (Clau
 | `task_update` | Update a task's `status`, `title`, or `notes` by `id`. |
 | `task_delete` | Delete a task by `id`. |
 
-## Build & Test (Windows with LLVM + VS Build Tools 18)
+## Requirements
 
+- **Blood `0.0.30`** (pinned in [package.blood](package.blood))
+- **Git** (used by `blood pkg fetch` to download pinned `mcp`, `mcp.stdio`, and `jsonrpc` dependencies from `https://github.com/anomalyco/blood.git` at commit `8704d0f49fabf3baf8a403126b4621591b710abd`, locked in `package.lock`)
+- **`curl`** on `PATH` (used by `rag_fetch_url` and `rag_index_url` with native OS TLS; preinstalled on Windows 10/11, macOS, and most Linux distributions)
+- **Windows linker**: LLVM (`clang.exe` + `lld-link.exe`, e.g. `C:\Program Files\LLVM\bin`) and Visual Studio Build Tools C++ workload (MSVC CRT + Windows SDK)
+
+## Build & Test (Fresh Clone)
+
+### Linux / macOS
+```sh
+git clone https://github.com/KnightShadows/BloodRAG.git
+cd BloodRAG
+blood pkg fetch
+blood check --offline
+blood test --offline
+blood build blood_rag.main -o blood_rag --offline
+```
+
+### Windows (PowerShell)
+If `C:\Program Files\LLVM\bin` is not already first on `PATH` (or you use VS Build Tools 18 without an `x64 Native Tools Command Prompt`), set `PATH` and `LIB` first:
 ```powershell
+git clone https://github.com/KnightShadows/BloodRAG.git
+cd BloodRAG
 $env:PATH = "C:\Program Files\LLVM\bin;" + $env:PATH
 $env:LIB = "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Tools\MSVC\14.52.37025\lib\x64;C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64;C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\ucrt\x64"
-blood check blood_rag --offline
-blood test blood_rag --offline
+blood pkg fetch
+blood check --offline
+blood test --offline
 blood build blood_rag.main -o blood_rag.exe --offline
 ```
 
