@@ -19,9 +19,25 @@ pub struct TextChunk {
     pub text: str
 }
 
-/// Checks whether an ASCII byte is part of an indexed token (letters, digits, underscore).
+/// Checks whether a byte is part of an indexed token (ASCII letters, digits, underscore, or UTF-8 non-ASCII).
 fn is_token_byte(b: u8) -> bool {
-    (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95
+    (b >= 97 && b <= 122)
+        || (b >= 65 && b <= 90)
+        || (b >= 48 && b <= 57)
+        || b == 95
+        || b >= 128
+}
+
+fn is_upper_ascii(b: u8) -> bool {
+    b >= 65 && b <= 90
+}
+
+fn is_lower_ascii(b: u8) -> bool {
+    b >= 97 && b <= 122
+}
+
+fn is_digit_ascii(b: u8) -> bool {
+    b >= 48 && b <= 57
 }
 
 /// Lowercases an ASCII byte.
@@ -57,31 +73,11 @@ fn is_stopword(tok: str) -> bool {
     }
 }
 
-/// Tokenizes text into normalized lowercase ASCII alphanumeric/underscore tokens.
-/// Also splits camelCase/snake_case boundaries on underscores when both sub-parts help.
-pub fn tokenize(text: str) -> Vec<str> {
-    let out: Vec<str> = []
-    let buf = std.bytes.Bytes.new()
-    let len = text.len()
-    let i: u64 = 0
-    while i < len {
-        let b = text.byte(i)
-        if is_token_byte(b) {
-            buf.push_byte(to_lower_byte(b))
-        } else {
-            if !buf.is_empty() {
-                flush_token(mut buf, mut out)
-            }
-        }
-        i = i + 1
+/// Emits one lowercase token if it passes stopword filtering.
+fn emit_tok(mut buf: std.bytes.Bytes, mut out: Vec<str>) {
+    if buf.is_empty() {
+        return
     }
-    if !buf.is_empty() {
-        flush_token(mut buf, mut out)
-    }
-    out
-}
-
-fn flush_token(mut buf: std.bytes.Bytes, mut out: Vec<str>) {
     let tok = match try buf.to_str() {
         .Ok(s) => s,
         .Err(_) => {
@@ -93,6 +89,92 @@ fn flush_token(mut buf: std.bytes.Bytes, mut out: Vec<str>) {
     if !is_stopword(tok) {
         out.push(move tok)
     }
+}
+
+/// Splits a raw identifier into lowercased full token plus camelCase/snake_case sub-tokens.
+fn emit_identifier(raw: str, mut out: Vec<str>) {
+    let len = raw.len()
+    if len == 0 {
+        return
+    }
+    // First emit the full lowercased token (so exact symbol searches still get boosted).
+    let full = std.bytes.Bytes.new()
+    for i in 0..len {
+        full.push_byte(to_lower_byte(raw.byte(i)))
+    }
+    let full_str = match try full.to_str() {
+        .Ok(s) => s,
+        .Err(_) => return,
+    }
+    let has_split = raw.contains("_")
+    let part = std.bytes.Bytes.new()
+    let emitted_parts: u64 = 0
+
+    for i in 0..len {
+        let b = raw.byte(i)
+        if b == 95 {
+            if !part.is_empty() {
+                emit_tok(mut part, mut out)
+                emitted_parts = emitted_parts + 1
+            }
+            continue
+        }
+        // Split camelCase boundary: `fooBar` -> `foo`, `bar`, `HTTPServer` -> `http`, `server`.
+        if i > 0 && !part.is_empty() {
+            let prev = raw.byte(i - 1)
+            let is_camel = is_upper_ascii(b) && (is_lower_ascii(prev) || is_digit_ascii(prev))
+            let is_acronym_end = is_upper_ascii(b)
+                && is_upper_ascii(prev)
+                && (i + 1 < len && is_lower_ascii(raw.byte(i + 1)))
+            if is_camel || is_acronym_end {
+                emit_tok(mut part, mut out)
+                emitted_parts = emitted_parts + 1
+                has_split = true
+            }
+        }
+        part.push_byte(to_lower_byte(b))
+    }
+    if !part.is_empty() {
+        emit_tok(mut part, mut out)
+        emitted_parts = emitted_parts + 1
+    }
+    // Keep the full identifier too when it was split into multiple parts.
+    if has_split && emitted_parts > 1 && !is_stopword(full_str) {
+        out.push(move full_str)
+    }
+}
+
+/// Tokenizes text into normalized lowercase tokens with camelCase and snake_case splitting.
+pub fn tokenize(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let buf = std.bytes.Bytes.new()
+    let len = text.len()
+    let i: u64 = 0
+    while i < len {
+        let b = text.byte(i)
+        if is_token_byte(b) {
+            buf.push_byte(b)
+        } else {
+            if !buf.is_empty() {
+                let raw = match try buf.to_str() {
+                    .Ok(s) => s,
+                    .Err(_) => "",
+                }
+                buf.clear()
+                emit_identifier(raw, mut out)
+            }
+        }
+        i = i + 1
+    }
+    if !buf.is_empty() {
+        let raw = match try buf.to_str() {
+            .Ok(s) => s,
+            .Err(_) => "",
+        }
+        buf.clear()
+        emit_identifier(raw, mut out)
+    }
+    out
 }
 
 /// Splits text into line-aware overlapping chunks bounded by `chunk_size` bytes.
@@ -134,18 +216,45 @@ pub fn chunk_text(text: str, chunk_size: u64, overlap: u64) -> Vec<TextChunk> {
             .Err(_) => "",
         }
         if !body.trim().is_empty() {
-            chunks.push(TextChunk {
-                index: chunk_idx,
-                start_line: start + 1,
-                end_line: end,
-                text: body,
-            })
-            chunk_idx = chunk_idx + 1
+            if body.len() > size {
+                // Split an oversized single line safely on UTF-8 char boundaries.
+                let off: u64 = 0
+                while off < body.len() {
+                    let target = std.num.min(off + size, body.len())
+                    let cut = if target < body.len() {
+                        body.floor_char_boundary(target)
+                    } else {
+                        target
+                    }
+                    let piece_end = if cut <= off { std.num.min(off + 1, body.len()) } else { cut }
+                    let piece = body[off..piece_end].clone()
+                    if !piece.trim().is_empty() {
+                        chunks.push(TextChunk {
+                            index: chunk_idx,
+                            start_line: start + 1,
+                            end_line: end,
+                            text: move piece,
+                        })
+                        chunk_idx = chunk_idx + 1
+                    }
+                    if piece_end >= body.len() {
+                        break
+                    }
+                    off = piece_end
+                }
+            } else {
+                chunks.push(TextChunk {
+                    index: chunk_idx,
+                    start_line: start + 1,
+                    end_line: end,
+                    text: body,
+                })
+                chunk_idx = chunk_idx + 1
+            }
         }
         if end >= total_lines {
             break
         }
-        // Step back from `end` until roughly `ov` bytes are overlapped.
         let next_start = end
         if ov > 0 {
             let back_bytes: u64 = 0

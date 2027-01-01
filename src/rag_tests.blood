@@ -233,6 +233,33 @@ test "incremental upsert and remove keep stats and unchanged check exact" {
     assert store.search("alpha").len() == 1
 }
 
+test "tokenize splits camelCase, snake_case, and keeps Unicode tokens" {
+    let toks = tokenize("parseHttpURL floor_char_boundary café résumé 日本語")
+    assert toks.contains("parse")
+    assert toks.contains("http")
+    assert toks.contains("url")
+    assert toks.contains("floor")
+    assert toks.contains("char")
+    assert toks.contains("boundary")
+    assert toks.contains("floor_char_boundary")
+    assert toks.contains("café")
+    assert toks.contains("résumé")
+    assert toks.contains("日本語")
+}
+
+test "chunk_text caps oversized single line on utf8 boundaries" {
+    let parts: Vec<str> = []
+    for i in 0..80 {
+        parts.push("word${i}_abcdefgh")
+    }
+    let long_line = std.text.join(parts, " ")
+    let chunks = chunk_text(long_line, 200, 0)
+    assert chunks.len() >= 4
+    for i in 0..chunks.len() {
+        assert chunks[i].text.len() <= 200
+    }
+}
+
 test "build_catalog creates valid mcp catalog" {
     let catalog = build_catalog()?
     let cfg = mcp.Session.Config.new("blood_rag", "0.2.0")

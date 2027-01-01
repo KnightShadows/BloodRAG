@@ -68,15 +68,25 @@ BloodRAG/
 └── README.md
 ```
 
-## Benchmarks (Windows, Release-less dev build)
+## Benchmarks
 
-Measured end-to-end via MCP stdio against `blood_rag.exe` (synthetic Markdown docs, one chunk per file):
+Reproduce with [`scripts/bench.ps1`](scripts/bench.ps1) using `blood build blood_rag.main -o blood_rag.exe --offline` (synthetic ~150-byte Markdown files, one chunk per file, end-to-end via MCP stdio):
 
 | Files | Cold Index | Re-index (Unchanged) | Cold Load + Search | Index Size |
 | ---: | ---: | ---: | ---: | ---: |
 | 100 | 158 ms | 21 ms | 14 ms | 0.08 MB |
 | 1,000 | 200 ms | 96 ms | 30 ms | 0.81 MB |
 | 10,000 | 3,307 ms | 1,173 ms | 112 ms | 8.19 MB |
+
+## Search Quality (Phase 4)
+
+Measured with [`scripts/eval.ps1`](scripts/eval.ps1) on 35 real questions ([`eval/questions.json`](eval/questions.json)) over this repository (`src/`, `README.md`, `package.blood`). Full notes in [`eval/RESULTS.md`](eval/RESULTS.md).
+
+| Stage | Top-1 | Top-5 |
+| --- | ---: | ---: |
+| Baseline | 23 / 35 (65.7%) | 32 / 35 (91.4%) |
+| + camelCase & snake_case split | 28 / 35 (80.0%) | 34 / 35 (97.1%) |
+| + Unicode tokens & long-line cap | **29 / 35 (82.9%)** | **34 / 35 (97.1%)** |
 
 ## Requirements
 
