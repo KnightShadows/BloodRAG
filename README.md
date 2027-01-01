@@ -14,7 +14,7 @@ Plug it straight into any local AI client that supports MCP over **stdio** (Clau
 - **Safety notes**:
   - Give each concurrent MCP client its own `--index` file (concurrent writes to the same file are not yet coordinated with exclusive OS locking).
   - Pass `--allow-dir DIR` (or set `BLOOD_RAG_ALLOW_DIRS`) to restrict `rag_index_path` to specific folders; without it, any path without `..` is accepted.
-  - Web fetching blocks private/local IP literals and shorthand/mapped/encoded bypasses (including after redirects). DNS-based rebinding protection (e.g. `127.0.0.1.nip.io` via `curl --resolve`) is still planned.
+  - Web fetching blocks all IPv6 literals, private/local IPv4 literals, and shorthand/mapped/encoded bypasses (including after redirects). DNS-based rebinding protection (e.g. `127.0.0.1.nip.io` via `curl --resolve`) is planned before 1.0.
 
 ## MCP Tools (13)
 
@@ -67,6 +67,16 @@ BloodRAG/
 ├── LICENSE
 └── README.md
 ```
+
+## Benchmarks (Windows, Release-less dev build)
+
+Measured end-to-end via MCP stdio against `blood_rag.exe` (synthetic Markdown docs, one chunk per file):
+
+| Files | Cold Index | Re-index (Unchanged) | Cold Load + Search | Index Size |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 158 ms | 21 ms | 14 ms | 0.08 MB |
+| 1,000 | 200 ms | 96 ms | 30 ms | 0.81 MB |
+| 10,000 | 3,307 ms | 1,173 ms | 112 ms | 8.19 MB |
 
 ## Requirements
 

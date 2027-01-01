@@ -101,6 +101,8 @@ test "validate_public_url blocks private, loopback, link-local, and integer IPs"
     assert !validate_public_url("http://0.0.0.0/")
     assert !validate_public_url("http://100.64.0.1/")
     assert !validate_public_url("http://[::1]:8080/")
+    assert !validate_public_url("http://[0:0::1]/")
+    assert !validate_public_url("http://[0000:0000:0000:0000:0000:ffff:7f00:0001]/")
     assert !validate_public_url("http://[fd00::1]/")
     assert !validate_public_url("http://[fe80::1]/")
     assert !validate_public_url("http://2130706433/")

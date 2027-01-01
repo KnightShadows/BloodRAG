@@ -336,7 +336,7 @@ pub fn build_catalog() -> mcp.Catalog fails { mcp.Error } {
         r#"{"type":"object","properties":{"source":{"type":"string","description":"Unique identifier for this document (e.g. 'notes/setup.md'). Re-indexing replaces previous chunks."},"text":{"type":"string","description":"Full text content to chunk and index."},"title":{"type":"string","description":"Optional human-readable title (boosted during ranking)."},"chunk_size":{"type":"integer","minimum":128,"maximum":16000,"description":"Target chunk size in bytes (default 1200)."},"overlap":{"type":"integer","minimum":0,"description":"Overlap between adjacent chunks in bytes (default 200)."}},"required":["source","text"]}"#,
     )?
     let s_index_path = mcp.Schema.parse(
-        r#"{"type":"object","properties":{"path":{"type":"string","description":"Local file or directory path to index recursively. HTML files are automatically cleaned to text."},"max_files":{"type":"integer","minimum":1,"maximum":5000,"description":"Maximum number of files to index (default 500)."},"chunk_size":{"type":"integer","minimum":128,"maximum":16000,"description":"Target chunk size in bytes (default 1200)."},"overlap":{"type":"integer","minimum":0,"description":"Overlap between adjacent chunks in bytes (default 200)."}},"required":["path"]}"#,
+        r#"{"type":"object","properties":{"path":{"type":"string","description":"Local file or directory path to index recursively. HTML files are automatically cleaned to text."},"max_files":{"type":"integer","minimum":1,"maximum":25000,"description":"Maximum number of files to index (default 500)."},"chunk_size":{"type":"integer","minimum":128,"maximum":16000,"description":"Target chunk size in bytes (default 1200)."},"overlap":{"type":"integer","minimum":0,"description":"Overlap between adjacent chunks in bytes (default 200)."}},"required":["path"]}"#,
     )?
     let s_fetch_url = mcp.Schema.parse(
         r#"{"type":"object","properties":{"url":{"type":"string","description":"HTTP or HTTPS URL to fetch and extract clean text/Markdown from."},"max_chars":{"type":"integer","minimum":500,"maximum":200000,"description":"Maximum characters of extracted text to return (default 20000)."},"include_links":{"type":"boolean","description":"Include discovered outbound links (default true)."}},"required":["url"]}"#,
@@ -503,7 +503,7 @@ pub fn handle_tool_call(
                 .Ok(a) => a,
                 .Err(bad) => return mcp.Tool.Result.error(bad.format()),
             }
-            let max_files = std.num.clamp(args.max_files ?? DEFAULT_MAX_FILES, 1, 5_000)
+            let max_files = std.num.clamp(args.max_files ?? DEFAULT_MAX_FILES, 1, 25_000)
             let chunk_size = args.chunk_size ?? DEFAULT_CHUNK_SIZE
             let overlap = args.overlap ?? DEFAULT_CHUNK_OVERLAP
             if !is_path_allowed(args.path, allowed_dirs) {
