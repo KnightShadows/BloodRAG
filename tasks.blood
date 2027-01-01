@@ -1,0 +1,163 @@
+/// Persistent local task tracker for AI agents using `blood_rag`.
+namespace blood_rag
+
+/// One tracked task persisted beside the RAG index.
+@derive(Eq, Show, std.Json)
+pub struct RagTask {
+    pub id: u64
+    pub title: str
+    pub status: str
+    pub notes: str
+    pub source: str
+    pub created_ns: i64
+    pub updated_ns: i64
+}
+
+/// Serializable task snapshot written to disk.
+@derive(Eq, Show, std.Json)
+pub struct TaskSnapshot {
+    pub next_id: u64
+    pub tasks: Vec<RagTask>
+}
+
+/// In-memory task store backed by a JSON file.
+pub struct TaskStore {
+    pub path: str
+    pub next_id: u64
+    pub tasks: Vec<RagTask>
+}
+
+/// Creates a fresh empty `TaskStore`.
+pub fn TaskStore.new(path: str) -> TaskStore {
+    TaskStore {
+        path: path.clone(),
+        next_id: 1,
+        tasks: [],
+    }
+}
+
+/// Loads tasks from `path`, or returns an empty store when absent.
+pub fn TaskStore.load_or_new(
+    path: str,
+) -> TaskStore needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    if !std.sys.Fs.exists(path)? {
+        return TaskStore.new(path)
+    }
+    let raw = std.sys.Fs.read_text(path)?
+    if raw.trim().is_empty() {
+        return TaskStore.new(path)
+    }
+    let snap = std.json.decode<TaskSnapshot>(raw)?
+    TaskStore {
+        path: path.clone(),
+        next_id: snap.next_id,
+        tasks: snap.tasks,
+    }
+}
+
+/// Atomically persists tasks to `store.path`.
+pub fn TaskStore.save(store: TaskStore) needs { std.sys.Fs } fails { std.sys.IoError } {
+    match try std.path.parent(store.path) {
+        .Ok(parent) => {
+            if !parent.is_empty() && parent != "." && !std.sys.Fs.exists(parent)? {
+                std.sys.Fs.make_dir_all(parent)?
+            }
+        }
+        .Err(_) => ()
+    }
+    let snap = TaskSnapshot {
+        next_id: store.next_id,
+        tasks: store.tasks.clone(),
+    }
+    let json = std.json.encode<TaskSnapshot>(snap)
+    std.sys.Fs.write_atomic(store.path, std.bytes.of_str(json).view_of())?
+}
+
+/// Validates and normalizes a task status string.
+pub fn normalize_task_status(status: str) -> Option<str> {
+    match std.text.ascii_lower_str(status.trim()) {
+        "todo" | "open" | "pending" => .Some("todo"),
+        "in_progress" | "doing" | "active" => .Some("in_progress"),
+        "done" | "complete" | "completed" => .Some("done"),
+        _ => .None,
+    }
+}
+
+/// Adds a new task and returns it.
+pub fn TaskStore.create(
+    mut store: TaskStore,
+    title: str,
+    notes: str,
+    source: str,
+    now_ns: i64,
+) -> RagTask {
+    let task = RagTask {
+        id: store.next_id,
+        title: title.clone(),
+        status: "todo",
+        notes: notes.clone(),
+        source: source.clone(),
+        created_ns: now_ns,
+        updated_ns: now_ns,
+    }
+    store.next_id = store.next_id + 1
+    store.tasks.push(task.clone())
+    task
+}
+
+/// Returns tasks matching an optional status filter (empty string returns all).
+pub fn TaskStore.list(store: TaskStore, status_filter: str) -> Vec<RagTask> {
+    if status_filter.is_empty() {
+        return store.tasks.clone()
+    }
+    let out: Vec<RagTask> = []
+    for i in 0..store.tasks.len() {
+        if store.tasks[i].status == status_filter {
+            out.push(store.tasks[i].clone())
+        }
+    }
+    out
+}
+
+/// Updates an existing task's status and/or notes. Returns `.Some(updated)` if found.
+pub fn TaskStore.update(
+    mut store: TaskStore,
+    id: u64,
+    status: Option<str>,
+    notes: Option<str>,
+    title: Option<str>,
+    now_ns: i64,
+) -> Option<RagTask> {
+    for i in 0..store.tasks.len() {
+        if store.tasks[i].id == id {
+            let cur = store.tasks[i].clone()
+            let updated = RagTask {
+                id: cur.id,
+                title: match title { .Some(v) => v.clone(), .None => cur.title },
+                status: match status { .Some(v) => v.clone(), .None => cur.status },
+                notes: match notes { .Some(v) => v.clone(), .None => cur.notes },
+                source: cur.source,
+                created_ns: cur.created_ns,
+                updated_ns: now_ns,
+            }
+            store.tasks[i] = updated.clone()
+            return .Some(updated)
+        }
+    }
+    .None
+}
+
+/// Deletes a task by `id`. Returns `true` if a task was removed.
+pub fn TaskStore.delete(mut store: TaskStore, id: u64) -> bool {
+    let kept: Vec<RagTask> = []
+    let removed = false
+    for i in 0..store.tasks.len() {
+        if store.tasks[i].id == id {
+            removed = true
+        } else {
+            kept.push(store.tasks[i].clone())
+        }
+    }
+    store.tasks = move kept
+    removed
+}

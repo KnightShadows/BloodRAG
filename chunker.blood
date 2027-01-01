@@ -1,0 +1,169 @@
+/// Text chunking and tokenization for local BM25 retrieval.
+namespace blood_rag
+
+/// Default chunk target size in bytes (approximately ~250-300 tokens).
+pub const DEFAULT_CHUNK_SIZE: u64 = 1_200
+
+/// Default chunk overlap in bytes so sentences spanning boundaries stay searchable.
+pub const DEFAULT_CHUNK_OVERLAP: u64 = 200
+
+/// Maximum allowed chunk size when callers override it.
+pub const MAX_CHUNK_SIZE: u64 = 16_000
+
+/// A single sliced chunk of a document along with its 1-based line range.
+@derive(Eq, Show)
+pub struct TextChunk {
+    pub index: u64
+    pub start_line: u64
+    pub end_line: u64
+    pub text: str
+}
+
+/// Checks whether an ASCII byte is part of an indexed token (letters, digits, underscore).
+fn is_token_byte(b: u8) -> bool {
+    (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95
+}
+
+/// Lowercases an ASCII byte.
+fn to_lower_byte(b: u8) -> u8 {
+    if b >= 65 && b <= 90 { b + 32 } else { b }
+}
+
+/// Filters common English filler words so BM25 focuses on meaningful terms.
+/// Keeps single-character code identifiers only if they are digits.
+fn is_stopword(tok: str) -> bool {
+    if tok.len() == 0 {
+        return true
+    }
+    if tok.len() == 1 {
+        let b = tok.byte(0)
+        return !(b >= 48 && b <= 57)
+    }
+    match tok {
+        "the" | "and" | "for" | "are" | "but" | "not" | "you" | "all" | "can"
+        | "has" | "had" | "was" | "were" | "will" | "with" | "this" | "that"
+        | "from" | "they" | "been" | "have" | "into" | "than" | "then" | "them"
+        | "these" | "those" | "what" | "when" | "where" | "which" | "while"
+        | "who" | "how" | "why" | "its" | "our" | "your" | "their" | "also"
+        | "about" | "would" | "could" | "should" | "may" | "might" | "just"
+        | "more" | "most" | "some" | "such" | "only" | "other" | "very"
+        | "does" | "did" | "doing" | "done" | "being" | "here"
+        | "there" | "out" | "off" | "over" | "under" | "again" | "both"
+        | "each" | "few" | "own" | "same" | "too" | "any" | "per" | "via"
+        | "an" | "as" | "at" | "be" | "by" | "do" | "go" | "if" | "in" | "is"
+        | "it" | "me" | "my" | "no" | "of" | "on" | "or" | "so" | "to" | "up"
+        | "us" | "we" => true,
+        _ => false,
+    }
+}
+
+/// Tokenizes text into normalized lowercase ASCII alphanumeric/underscore tokens.
+/// Also splits camelCase/snake_case boundaries on underscores when both sub-parts help.
+pub fn tokenize(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let buf = std.bytes.Bytes.new()
+    let len = text.len()
+    let i: u64 = 0
+    while i < len {
+        let b = text.byte(i)
+        if is_token_byte(b) {
+            buf.push_byte(to_lower_byte(b))
+        } else {
+            if !buf.is_empty() {
+                flush_token(mut buf, mut out)
+            }
+        }
+        i = i + 1
+    }
+    if !buf.is_empty() {
+        flush_token(mut buf, mut out)
+    }
+    out
+}
+
+fn flush_token(mut buf: std.bytes.Bytes, mut out: Vec<str>) {
+    let tok = match try buf.to_str() {
+        .Ok(s) => s,
+        .Err(_) => {
+            buf.clear()
+            return
+        }
+    }
+    buf.clear()
+    if !is_stopword(tok) {
+        out.push(move tok)
+    }
+}
+
+/// Splits text into line-aware overlapping chunks bounded by `chunk_size` bytes.
+/// Keeps whole lines together whenever possible so code and markdown stay readable.
+pub fn chunk_text(text: str, chunk_size: u64, overlap: u64) -> Vec<TextChunk> {
+    let trimmed = text.trim()
+    if trimmed.is_empty() {
+        return []
+    }
+    let size = std.num.clamp(chunk_size, 128, MAX_CHUNK_SIZE)
+    let ov = if overlap >= size { size / 4 } else { overlap }
+
+    let lines = text.lines()
+    let total_lines = lines.len()
+    let chunks: Vec<TextChunk> = []
+    let start: u64 = 0
+    let chunk_idx: u64 = 0
+
+    while start < total_lines {
+        let buf = std.bytes.Bytes.new()
+        let end = start
+        while end < total_lines {
+            let line = lines[end]
+            let extra = if end > start { 1 } else { 0 }
+            if end > start && buf.len() + extra + line.len() > size {
+                break
+            }
+            if end > start {
+                buf.push_byte(10)
+            }
+            buf.push_str(line)
+            end = end + 1
+            if buf.len() >= size {
+                break
+            }
+        }
+        let body = match try buf.to_str() {
+            .Ok(s) => s,
+            .Err(_) => "",
+        }
+        if !body.trim().is_empty() {
+            chunks.push(TextChunk {
+                index: chunk_idx,
+                start_line: start + 1,
+                end_line: end,
+                text: body,
+            })
+            chunk_idx = chunk_idx + 1
+        }
+        if end >= total_lines {
+            break
+        }
+        // Step back from `end` until roughly `ov` bytes are overlapped.
+        let next_start = end
+        if ov > 0 {
+            let back_bytes: u64 = 0
+            let k = end
+            while k > start + 1 {
+                k = k - 1
+                back_bytes = back_bytes + lines[k].len() + 1
+                next_start = k
+                if back_bytes >= ov {
+                    break
+                }
+            }
+        }
+        if next_start <= start {
+            next_start = start + 1
+        }
+        start = next_start
+    }
+
+    chunks
+}

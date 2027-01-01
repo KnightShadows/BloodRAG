@@ -1,0 +1,9 @@
+Package {
+    name: "blood_rag"
+    version: "0.2.0"
+    entry: "blood_rag.main"
+    deps: [
+        Dep { name: "mcp", caps: [] }
+        Dep { name: "mcp.stdio", caps: [.Stdio] }
+    ]
+}

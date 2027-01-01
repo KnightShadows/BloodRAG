@@ -1,0 +1,14 @@
+.blood/
+.blood-download/
+.blood-src/
+.blood-toolchain/
+blood_rag_index.json
+blood_rag_index.json.tasks.json
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/blood_rag

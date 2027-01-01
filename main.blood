@@ -1,0 +1,158 @@
+/// Entry point for the `blood_rag` local RAG + web extraction + task MCP server (stdio).
+namespace blood_rag
+
+/// Current server version advertised over MCP and `--version`.
+pub const SERVER_VERSION: str = "0.2.0"
+
+/// Default filename used when neither `--index` nor `BLOOD_RAG_INDEX` is set.
+pub const DEFAULT_INDEX_PATH: str = "blood_rag_index.json"
+
+/// Prints CLI usage to stdout.
+fn print_usage() needs { std.sys.Stdio } {
+    let msg = "blood_rag v${SERVER_VERSION} - local RAG + web extraction + task MCP server (stdio)\n\nUsage:\n  blood_rag [--index PATH]            Start MCP stdio server\n  blood_rag --print-config CLIENT     Print MCP config snippet\n  blood_rag --version                 Print version\n  blood_rag --help                    Print this help\n\nClients for --print-config:\n  claude-code | codex | lmstudio | claude-desktop | cursor | vscode | generic\n\nEnvironment:\n  BLOOD_RAG_INDEX   Default index file path (overridden by --index)\n"
+    let _ = try std.sys.Stdio.write_out(msg)
+}
+
+/// Formats backslashes as forward slashes so printed JSON/TOML snippets need no escaping.
+fn slash_path(p: str) -> str {
+    p.replace("\\", "/")
+}
+
+/// Prints a ready-to-paste config snippet for any supported MCP client.
+fn print_client_config(client: str, index_path: str) -> u8 needs { std.sys.Stdio, std.sys.Process } {
+    let self_exe = match try std.sys.Process.self_path() {
+        .Ok(p) => slash_path(p),
+        .Err(_) => "blood_rag",
+    }
+    let idx = slash_path(index_path)
+    let key = std.text.ascii_lower_str(client.trim())
+    let body = match key {
+        "codex" => {
+            "[mcp_servers.blood_rag]\ncommand = \"${self_exe}\"\nargs = [\"--index\", \"${idx}\"]\n"
+        }
+        "vscode" | "copilot" => {
+            "{\n  \"servers\": {\n    \"blood_rag\": {\n      \"type\": \"stdio\",\n      \"command\": \"${self_exe}\",\n      \"args\": [\"--index\", \"${idx}\"]\n    }\n  }\n}\n"
+        }
+        "claude-code" | "claude-desktop" | "lmstudio" | "cursor" | "generic" => {
+            "{\n  \"mcpServers\": {\n    \"blood_rag\": {\n      \"command\": \"${self_exe}\",\n      \"args\": [\"--index\", \"${idx}\"]\n    }\n  }\n}\n"
+        }
+        _ => {
+            std.sys.Stdio.eprintln("blood_rag: unknown client '$client' (use claude-code, codex, lmstudio, claude-desktop, cursor, vscode, or generic)")
+            return 1
+        }
+    }
+    let _ = try std.sys.Stdio.write_out(body)
+    0
+}
+
+/// Resolves the index file path from CLI arguments (`--index PATH` / `--index=PATH`) or `BLOOD_RAG_INDEX`.
+fn resolve_index_path(args: [str]) -> str needs { std.sys.Env } {
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a == "--index" && i + 1 < args.len() {
+            return args[i + 1].clone()
+        }
+        if a.starts_with("--index=") && a.len() > 8 {
+            return a[8..a.len()].clone()
+        }
+        i = i + 1
+    }
+    if std.sys.Env.var("BLOOD_RAG_INDEX") is .Some(p) {
+        if !p.trim().is_empty() {
+            return p
+        }
+    }
+    DEFAULT_INDEX_PATH
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let index_path = resolve_index_path(args.view_of())
+
+        // Handle CLI utility flags before starting the MCP stdio loop.
+        let i: u64 = 0
+        while i < args.len() {
+            let a = args[i]
+            if a == "--help" || a == "-h" {
+                print_usage()
+                return 0
+            }
+            if a == "--version" || a == "-v" {
+                let _ = try std.sys.Stdio.write_out("blood_rag ${SERVER_VERSION}\n")
+                return 0
+            }
+            if a == "--print-config" {
+                if i + 1 >= args.len() {
+                    std.sys.Stdio.eprintln("blood_rag: --print-config requires a client name")
+                    return 1
+                }
+                return print_client_config(args[i + 1], index_path)
+            }
+            if a.starts_with("--print-config=") && a.len() > 15 {
+                return print_client_config(a[15..a.len()], index_path)
+            }
+            i = i + 1
+        }
+
+        let tasks_path = "${index_path}.tasks.json"
+        let store = try {
+            RagStore.load_or_new(index_path)?
+        } catch {
+            std.sys.IoError { kind, path } => {
+                std.sys.Stdio.eprintln("blood_rag: failed to read index '$path': $kind")
+                return 1
+            }
+            std.Malformed { at } => {
+                std.sys.Stdio.eprintln("blood_rag: invalid UTF-8 in index '$index_path' at byte $at")
+                return 1
+            }
+            std.json.Bad { .. } => {
+                std.sys.Stdio.eprintln("blood_rag: corrupt JSON in index '$index_path'")
+                return 1
+            }
+        }
+        let tasks = try {
+            TaskStore.load_or_new(tasks_path)?
+        } catch {
+            std.sys.IoError { kind, path } => {
+                std.sys.Stdio.eprintln("blood_rag: failed to read tasks '$path': $kind")
+                return 1
+            }
+            std.Malformed { at } => {
+                std.sys.Stdio.eprintln("blood_rag: invalid UTF-8 in tasks '$tasks_path' at byte $at")
+                return 1
+            }
+            std.json.Bad { .. } => {
+                std.sys.Stdio.eprintln("blood_rag: corrupt JSON in tasks '$tasks_path'")
+                return 1
+            }
+        }
+        try {
+            let catalog = build_catalog()?
+            let cfg = mcp.Session.Config.new("blood_rag", SERVER_VERSION.clone())
+            let session = mcp.Session.new(cfg, move catalog)?
+            let runner = mcp.stdio.Runner.new()
+            while runner.next(mut session)? is .Some(event) {
+                match move event {
+                    .CallTool(call) => {
+                        let result = handle_tool_call(mut store, mut tasks, call)
+                        let _ = session.reply_tool(call.id, move result)
+                    }
+                    _ => ()
+                }
+            }
+            0
+        } catch {
+            mcp.Error { message, .. } => {
+                std.sys.Stdio.eprintln("blood_rag: mcp error: $message")
+                1
+            }
+            mcp.stdio.Error { message, .. } => {
+                std.sys.Stdio.eprintln("blood_rag: stdio error: $message")
+                1
+            }
+        }
+    }
+}

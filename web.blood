@@ -1,0 +1,123 @@
+/// Safe HTTP/HTTPS web fetching using system `curl` (no shell interpolation).
+namespace blood_rag
+
+/// Default maximum response size fetched from a URL (2 MiB).
+pub const DEFAULT_MAX_WEB_BYTES: u64 = 2_097_152
+
+/// Default per-URL fetch timeout in seconds.
+pub const DEFAULT_WEB_TIMEOUT_SECS: u64 = 20
+
+/// Marker injected by curl `--write-out` to separate response body from content-type.
+const CT_MARKER: str = "\n__BLOOD_RAG_CT__:"
+
+/// Raw fetched HTTP/HTTPS response.
+@derive(Eq, Show)
+pub struct FetchResult {
+    pub url: str
+    pub content_type: str
+    pub body: str
+    pub is_html: bool
+}
+
+/// Failure category for web fetch operations.
+@derive(Copy, Eq, Show)
+pub enum FetchError.Kind {
+    InvalidUrl
+    HttpFailed
+    InvalidUtf8
+    EmptyBody
+}
+
+/// Structured error returned by `fetch_url`.
+@derive(Eq, Show)
+pub struct FetchError {
+    pub kind: FetchError.Kind
+    pub message: str
+}
+
+/// Fetches a URL using `curl` with direct argv execution (no shell), redirects, gzip, and caps.
+pub fn fetch_url(
+    url: str,
+    max_bytes: u64 = DEFAULT_MAX_WEB_BYTES,
+    timeout_secs: u64 = DEFAULT_WEB_TIMEOUT_SECS,
+) -> FetchResult needs { std.sys.Process } fails { FetchError } {
+    if !validate_url(url) {
+        fail FetchError {
+            kind: .InvalidUrl,
+            message: "only valid http:// and https:// URLs are allowed",
+        }
+    }
+    let clamped_bytes = std.num.clamp(max_bytes, 1_024, 10_485_760)
+    let clamped_timeout = std.num.clamp(timeout_secs, 2, 120)
+
+    let cmd: std.sys.Command = std.sys.command("curl")
+    std.sys.arg(mut cmd, "--silent")
+    std.sys.arg(mut cmd, "--show-error")
+    std.sys.arg(mut cmd, "--fail")
+    std.sys.arg(mut cmd, "--location")
+    std.sys.arg(mut cmd, "--compressed")
+    std.sys.arg(mut cmd, "--proto")
+    std.sys.arg(mut cmd, "=http,https")
+    std.sys.arg(mut cmd, "--max-redirs")
+    std.sys.arg(mut cmd, "5")
+    std.sys.arg(mut cmd, "--max-time")
+    std.sys.arg(mut cmd, "${clamped_timeout}")
+    std.sys.arg(mut cmd, "--max-filesize")
+    std.sys.arg(mut cmd, "${clamped_bytes}")
+    std.sys.arg(mut cmd, "--user-agent")
+    std.sys.arg(mut cmd, "blood_rag/0.2.0 (local-ai-mcp)")
+    std.sys.arg(mut cmd, "--write-out")
+    std.sys.arg(mut cmd, "${CT_MARKER}%{content_type}")
+    std.sys.arg(mut cmd, url)
+
+    let output = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { kind, path } => fail FetchError {
+            kind: .HttpFailed,
+            message: "failed to run curl (${path}): ${kind}",
+        }
+        std.sys.Nonzero { output } => {
+            let err_text = output.stderr.trim().clone()
+            fail FetchError {
+                kind: .HttpFailed,
+                message: if err_text.is_empty() { "HTTP request failed" } else { err_text },
+            }
+        }
+    }
+
+    let raw = output.stdout
+    let body = raw.clone()
+    let content_type = ""
+    let found_pos: Option<u64> = try raw.find(CT_MARKER)
+    if found_pos is .Some(pos) {
+        body = raw[0..pos].clone()
+        content_type = raw[pos + CT_MARKER.len()..raw.len()].trim().clone()
+    }
+    if body.trim().is_empty() {
+        fail FetchError {
+            kind: .EmptyBody,
+            message: "fetched page returned empty content",
+        }
+    }
+    let is_html = looks_like_html(content_type, body)
+    FetchResult {
+        url: url.clone(),
+        content_type,
+        body: body.clone(),
+        is_html,
+    }
+}
+
+/// Converts a `FetchResult` into cleaned text/Markdown, title, and discovered links.
+pub fn extract_fetch_result(fetch: FetchResult) -> ExtractedPage {
+    if fetch.is_html {
+        extract_html(fetch.body, fetch.url)
+    } else {
+        ExtractedPage {
+            title: fetch.url.clone(),
+            text: normalize_extracted_text(fetch.body),
+            links: [],
+        }
+    }
+}

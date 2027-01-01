@@ -1,1 +1,158 @@
-# BloodRAG
+# blood_rag (v0.2.0)
+
+A fast, local-first **RAG + Web Extraction + Task Management MCP extension** written in [Blood](https://github.com/anomalyco/blood).
+
+Plug it straight into any local AI client that supports MCP over **stdio** (Claude Desktop, Cursor, Antigravity, LM Studio, etc.) — no API keys, no external vector database, and no background daemon required.
+
+## What's Included
+
+- **Local BM25 RAG**: Okapi BM25 ranking (`k1 = 1.2`, `b = 0.75`) with title boosting, exact-phrase bonus, `source_prefix` filtering, and line-aware overlapping chunking with 1-based line citations.
+- **Web Extraction & Crawling**: Safe HTTP/HTTPS fetching (via system `curl` with direct argv execution — no shell, strict `http`/`https` scheme validation, redirect/size/timeout caps) plus a pure-Blood HTML-to-Markdown/text extractor (`<script>`/`<style>`/comment stripping, entity decoding, heading/list preservation, and same-origin link crawling).
+- **Persistent Local Task Tracker**: Lightweight task store (`<index_path>.tasks.json`) so local AI agents can create, filter, update, and complete tasks across sessions.
+- **Dual-Era MCP Support**: Built on Blood's first-party `mcp` + `mcp.stdio` packages (`2025-06-18`, `2025-11-25`, and `2026-07-28`).
+- **Atomic Persistence**: Both the RAG index (`--index PATH` or `BLOOD_RAG_INDEX`, default `blood_rag_index.json`) and task store save atomically to disk.
+
+## MCP Tools (13)
+
+### RAG Search & Indexing
+| Tool | Purpose |
+| --- | --- |
+| `rag_search` | Search indexed chunks (`query`, optional `top_k`, `source_prefix`) with ranked scores and line citations. |
+| `rag_index_text` | Index or replace raw text under a `source` ID (`source`, `text`, optional `title`, `chunk_size`, `overlap`). |
+| `rag_index_path` | Index a local file or recursively index supported text/code/HTML files in a directory (skips `.git`, `node_modules`, `target`, `dist`, `build`, `.venv`, and files > 2 MiB). |
+| `rag_list_sources` | List all indexed sources (files, notes, and URLs) with chunk and character counts. |
+| `rag_remove_source` | Remove a source and all of its chunks. |
+| `rag_clear` | Clear the entire index. |
+| `rag_stats` | Show index path, source count, chunk count, unique terms, and total tokens. |
+
+### Web Extraction
+| Tool | Purpose |
+| --- | --- |
+| `rag_fetch_url` | Fetch an HTTP/HTTPS page and return clean extracted text/Markdown, title, and discovered links without modifying the index. |
+| `rag_index_url` | Fetch an HTTP/HTTPS page (and optionally crawl same-origin links up to `max_pages`, max 25), extract clean text, and persist it into the RAG index. |
+
+### Local AI Tasks
+| Tool | Purpose |
+| --- | --- |
+| `task_create` | Create a persistent task (`title`, optional `notes`, `source`). |
+| `task_list` | List tasks, optionally filtered by `status` (`todo`, `in_progress`, `done`). |
+| `task_update` | Update a task's `status`, `title`, or `notes` by `id`. |
+| `task_delete` | Delete a task by `id`. |
+
+## Build & Test (Windows with LLVM + VS Build Tools 18)
+
+```powershell
+$env:PATH = "C:\Program Files\LLVM\bin;" + $env:PATH
+$env:LIB = "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Tools\MSVC\14.52.37025\lib\x64;C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64;C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\ucrt\x64"
+blood check blood_rag --offline
+blood test blood_rag --offline
+blood build blood_rag.main -o blood_rag.exe --offline
+```
+
+## Use with Any AI Client (MCP stdio)
+
+`blood_rag` speaks standard **MCP over stdio** (`2025-06-18`, `2025-11-25`, and `2026-07-28`), so it works out of the box with **any** MCP-compatible AI client. You can set the index file via `--index <path>` or the `BLOOD_RAG_INDEX` environment variable.
+
+### Claude Code
+```sh
+claude mcp add blood_rag -- C:/Users/sahil/OneDrive/Desktop/BloodRAG/blood_rag.exe --index C:/path/to/blood_rag_index.json
+```
+Or add a `.mcp.json` in your project root:
+```json
+{
+  "mcpServers": {
+    "blood_rag": {
+      "command": "C:/Users/sahil/OneDrive/Desktop/BloodRAG/blood_rag.exe",
+      "args": ["--index", "C:/path/to/blood_rag_index.json"]
+    }
+  }
+}
+```
+
+### OpenAI Codex CLI (`~/.codex/config.toml`)
+```toml
+[mcp_servers.blood_rag]
+command = "C:/Users/sahil/OneDrive/Desktop/BloodRAG/blood_rag.exe"
+args = ["--index", "C:/path/to/blood_rag_index.json"]
+```
+
+### LM Studio (`mcp.json`)
+In LM Studio go to **Program → Install → Edit mcp.json** and add:
+```json
+{
+  "mcpServers": {
+    "blood_rag": {
+      "command": "C:/Users/sahil/OneDrive/Desktop/BloodRAG/blood_rag.exe",
+      "args": ["--index", "C:/path/to/blood_rag_index.json"]
+    }
+  }
+}
+```
+
+### Claude Desktop (`claude_desktop_config.json`)
+```json
+{
+  "mcpServers": {
+    "blood_rag": {
+      "command": "C:/Users/sahil/OneDrive/Desktop/BloodRAG/blood_rag.exe",
+      "args": ["--index", "C:/path/to/blood_rag_index.json"]
+    }
+  }
+}
+```
+
+### Cursor (`.cursor/mcp.json`)
+```json
+{
+  "mcpServers": {
+    "blood_rag": {
+      "command": "C:/Users/sahil/OneDrive/Desktop/BloodRAG/blood_rag.exe",
+      "args": ["--index", "C:/path/to/blood_rag_index.json"]
+    }
+  }
+}
+```
+
+### VS Code / GitHub Copilot (`.vscode/mcp.json`)
+```json
+{
+  "servers": {
+    "blood_rag": {
+      "type": "stdio",
+      "command": "C:/Users/sahil/OneDrive/Desktop/BloodRAG/blood_rag.exe",
+      "args": ["--index", "C:/path/to/blood_rag_index.json"]
+    }
+  }
+}
+```
+
+### Any Other MCP Client (Generic stdio)
+- **Transport**: `stdio`
+- **Command**: `C:/Users/sahil/OneDrive/Desktop/BloodRAG/blood_rag.exe`
+- **Args**: `["--index", "C:/path/to/blood_rag_index.json"]`
+- **Optional env**: `BLOOD_RAG_INDEX=C:/path/to/blood_rag_index.json`
+
+## Use Cases
+
+### 1. Local Codebase & Docs Assistant
+Index a project folder once and ask your local AI questions grounded in your actual source files and line numbers — no cloud uploads required.
+- *"Index `C:/projects/my-app` using `rag_index_path`."*
+- *"Search my index for how authentication middleware validates tokens."*
+- The AI gets ranked snippets with exact file paths and `start_line`/`end_line` citations.
+
+### 2. Web Research & Live Documentation Crawling
+Pull fresh documentation or articles straight into your local AI's memory (or read a single page on the fly without saving it).
+- **Quick read**: *"Use `rag_fetch_url` to read `https://example.com/guide` and summarize the setup steps."*
+- **Deep index**: *"Use `rag_index_url` on `https://example.com/docs` with `max_pages: 10`, then answer how configuration overrides work."*
+
+### 3. Research + Task Tracking Workflow
+Combine web/local RAG with persistent tasks so your AI can plan, track, and resume multi-step work across sessions.
+- *"Search my indexed docs for deprecated APIs and call `task_create` for each migration item."*
+- *"Show me all `todo` tasks with `task_list`, and mark task 1 as `done` once we fix it."*
+
+### 4. Personal Knowledge Base & Notes
+Save notes, meeting summaries, or reference snippets directly with `rag_index_text`, filter searches by `source_prefix` (e.g. `notes/` vs `docs/`), and keep everything in one portable JSON index file.
+
+### 5. Offline HTML Archive & Manual Search
+Point `rag_index_path` at saved `.html`/`.htm` documentation exports — `blood_rag` strips scripts/styles/boilerplate automatically and indexes clean searchable text.
+

@@ -1,0 +1,751 @@
+/// MCP tool definitions, argument schemas, and handlers for `blood_rag`.
+namespace blood_rag
+
+/// Default max files indexed per `rag_index_path` call.
+pub const DEFAULT_MAX_FILES: u64 = 500
+
+/// Maximum file size indexed per file (2 MiB) to avoid ingesting huge logs/binaries.
+pub const MAX_FILE_BYTES: u64 = 2_097_152
+
+/// Default maximum pages crawled per `rag_index_url` call.
+pub const DEFAULT_MAX_PAGES: u64 = 1
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct IndexTextArgs {
+    pub source: str
+    pub text: str
+    pub title: Option<str>
+    pub chunk_size: Option<u64>
+    pub overlap: Option<u64>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct IndexPathArgs {
+    pub path: str
+    pub max_files: Option<u64>
+    pub chunk_size: Option<u64>
+    pub overlap: Option<u64>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct FetchUrlArgs {
+    pub url: str
+    pub max_chars: Option<u64>
+    pub include_links: Option<bool>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct IndexUrlArgs {
+    pub url: str
+    pub max_pages: Option<u64>
+    pub chunk_size: Option<u64>
+    pub overlap: Option<u64>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct SearchArgs {
+    pub query: str
+    pub top_k: Option<u64>
+    pub source_prefix: Option<str>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct RemoveSourceArgs {
+    pub source: str
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct TaskCreateArgs {
+    pub title: str
+    pub notes: Option<str>
+    pub source: Option<str>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct TaskListArgs {
+    pub status: Option<str>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct TaskUpdateArgs {
+    pub id: u64
+    pub status: Option<str>
+    pub notes: Option<str>
+    pub title: Option<str>
+}
+
+@derive(Copy, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct TaskDeleteArgs {
+    pub id: u64
+}
+
+@derive(Copy, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct EmptyArgs {}
+
+@derive(Eq, Show, std.Json)
+pub struct IndexTextResponse {
+    pub source: str
+    pub chunks_indexed: u64
+    pub total_sources: u64
+    pub total_chunks: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct IndexPathResponse {
+    pub path: str
+    pub files_indexed: u64
+    pub files_skipped: u64
+    pub chunks_indexed: u64
+    pub errors: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FetchUrlResponse {
+    pub url: str
+    pub title: str
+    pub content_type: str
+    pub text: str
+    pub truncated: bool
+    pub links: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct IndexUrlResponse {
+    pub start_url: str
+    pub pages_indexed: u64
+    pub chunks_indexed: u64
+    pub indexed_urls: Vec<str>
+    pub errors: Vec<str>
+}
+
+@derive(Show, std.Json)
+pub struct SearchResponse {
+    pub query: str
+    pub result_count: u64
+    pub hits: Vec<SearchHit>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ListSourcesResponse {
+    pub source_count: u64
+    pub sources: Vec<SourceSummary>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RemoveSourceResponse {
+    pub source: str
+    pub chunks_removed: u64
+    pub remaining_sources: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TaskListResponse {
+    pub task_count: u64
+    pub tasks: Vec<RagTask>
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct TaskDeleteResponse {
+    pub id: u64
+    pub deleted: bool
+}
+
+/// Returns whether a directory name should be skipped during recursive indexing.
+fn should_skip_dir(name: str) -> bool {
+    match name {
+        ".git" | ".hg" | ".svn" | "node_modules" | "target" | "dist" | "build"
+        | ".next" | ".nuxt" | ".cache" | "__pycache__" | ".venv" | "venv"
+        | ".blood-src" | ".blood-toolchain" | ".blood-download" => true,
+        _ => false,
+    }
+}
+
+/// Returns whether a file name has a supported text/code extension.
+pub fn is_supported_file(name: str) -> bool {
+    let lower = std.text.ascii_lower_str(name)
+    lower.ends_with(".md")
+        || lower.ends_with(".mdx")
+        || lower.ends_with(".txt")
+        || lower.ends_with(".blood")
+        || lower.ends_with(".rs")
+        || lower.ends_with(".py")
+        || lower.ends_with(".js")
+        || lower.ends_with(".ts")
+        || lower.ends_with(".tsx")
+        || lower.ends_with(".jsx")
+        || lower.ends_with(".go")
+        || lower.ends_with(".c")
+        || lower.ends_with(".cc")
+        || lower.ends_with(".cpp")
+        || lower.ends_with(".h")
+        || lower.ends_with(".hpp")
+        || lower.ends_with(".java")
+        || lower.ends_with(".kt")
+        || lower.ends_with(".cs")
+        || lower.ends_with(".rb")
+        || lower.ends_with(".sh")
+        || lower.ends_with(".ps1")
+        || lower.ends_with(".toml")
+        || lower.ends_with(".yaml")
+        || lower.ends_with(".yml")
+        || lower.ends_with(".json")
+        || lower.ends_with(".jsonl")
+        || lower.ends_with(".xml")
+        || lower.ends_with(".html")
+        || lower.ends_with(".htm")
+        || lower.ends_with(".css")
+        || lower.ends_with(".sql")
+        || lower.ends_with(".csv")
+        || lower == "readme"
+        || lower == "license"
+        || lower == "makefile"
+        || lower == "dockerfile"
+}
+
+/// Recursively collects file paths under `root` up to `max_files`.
+fn collect_files(
+    dir: str,
+    max_files: u64,
+    mut files: Vec<str>,
+    mut skipped: u64,
+    mut errors: Vec<str>,
+) needs { std.sys.Fs } {
+    if files.len() >= max_files {
+        return
+    }
+    let entries = match try std.sys.Fs.list(dir) {
+        .Ok(e) => e,
+        .Err(err) => {
+            errors.push("list ${dir}: ${err.kind}")
+            return
+        }
+    }
+    for i in 0..entries.len() {
+        if files.len() >= max_files {
+            break
+        }
+        let entry = entries[i]
+        let full = std.path.join(dir, entry.name)
+        match entry.kind {
+            .Dir => {
+                if should_skip_dir(entry.name) {
+                    skipped = skipped + 1
+                } else {
+                    collect_files(full, max_files, mut files, mut skipped, mut errors)
+                }
+            }
+            .File => {
+                if is_supported_file(entry.name) {
+                    files.push(move full)
+                } else {
+                    skipped = skipped + 1
+                }
+            }
+            _ => {
+                skipped = skipped + 1
+            }
+        }
+    }
+}
+
+/// Builds the MCP `Catalog` advertising all 13 `blood_rag` tools.
+pub fn build_catalog() -> mcp.Catalog fails { mcp.Error } {
+    let s_search = mcp.Schema.parse(
+        r#"{"type":"object","properties":{"query":{"type":"string","description":"Search query (keywords, symbols, or natural language phrase)."},"top_k":{"type":"integer","minimum":1,"maximum":50,"description":"Maximum number of chunks to return (default 5)."},"source_prefix":{"type":"string","description":"Optional prefix filter on source paths, IDs, or URLs."}},"required":["query"]}"#,
+    )?
+    let s_index_text = mcp.Schema.parse(
+        r#"{"type":"object","properties":{"source":{"type":"string","description":"Unique identifier for this document (e.g. 'notes/setup.md'). Re-indexing replaces previous chunks."},"text":{"type":"string","description":"Full text content to chunk and index."},"title":{"type":"string","description":"Optional human-readable title (boosted during ranking)."},"chunk_size":{"type":"integer","minimum":128,"maximum":16000,"description":"Target chunk size in bytes (default 1200)."},"overlap":{"type":"integer","minimum":0,"description":"Overlap between adjacent chunks in bytes (default 200)."}},"required":["source","text"]}"#,
+    )?
+    let s_index_path = mcp.Schema.parse(
+        r#"{"type":"object","properties":{"path":{"type":"string","description":"Local file or directory path to index recursively. HTML files are automatically cleaned to text."},"max_files":{"type":"integer","minimum":1,"maximum":5000,"description":"Maximum number of files to index (default 500)."},"chunk_size":{"type":"integer","minimum":128,"maximum":16000,"description":"Target chunk size in bytes (default 1200)."},"overlap":{"type":"integer","minimum":0,"description":"Overlap between adjacent chunks in bytes (default 200)."}},"required":["path"]}"#,
+    )?
+    let s_fetch_url = mcp.Schema.parse(
+        r#"{"type":"object","properties":{"url":{"type":"string","description":"HTTP or HTTPS URL to fetch and extract clean text/Markdown from."},"max_chars":{"type":"integer","minimum":500,"maximum":200000,"description":"Maximum characters of extracted text to return (default 20000)."},"include_links":{"type":"boolean","description":"Include discovered outbound links (default true)."}},"required":["url"]}"#,
+    )?
+    let s_index_url = mcp.Schema.parse(
+        r#"{"type":"object","properties":{"url":{"type":"string","description":"HTTP or HTTPS URL to fetch, extract clean content from, and index into the local RAG store."},"max_pages":{"type":"integer","minimum":1,"maximum":25,"description":"Maximum same-origin pages to crawl starting at url (default 1)."},"chunk_size":{"type":"integer","minimum":128,"maximum":16000,"description":"Target chunk size in bytes (default 1200)."},"overlap":{"type":"integer","minimum":0,"description":"Overlap between adjacent chunks in bytes (default 200)."}},"required":["url"]}"#,
+    )?
+    let s_remove = mcp.Schema.parse(
+        r#"{"type":"object","properties":{"source":{"type":"string","description":"Exact source ID, file path, or URL to remove from the index."}},"required":["source"]}"#,
+    )?
+    let s_task_create = mcp.Schema.parse(
+        r#"{"type":"object","properties":{"title":{"type":"string","description":"Short actionable task title."},"notes":{"type":"string","description":"Optional details, checklist, or extracted context."},"source":{"type":"string","description":"Optional related source URL or file path."}},"required":["title"]}"#,
+    )?
+    let s_task_list = mcp.Schema.parse(
+        r#"{"type":"object","properties":{"status":{"type":"string","description":"Optional filter: todo, in_progress, or done."}}}"#,
+    )?
+    let s_task_update = mcp.Schema.parse(
+        r#"{"type":"object","properties":{"id":{"type":"integer","minimum":1,"description":"Task ID returned by task_create or task_list."},"status":{"type":"string","description":"New status: todo, in_progress, or done."},"notes":{"type":"string","description":"Updated task notes."},"title":{"type":"string","description":"Updated task title."}},"required":["id"]}"#,
+    )?
+    let s_task_delete = mcp.Schema.parse(
+        r#"{"type":"object","properties":{"id":{"type":"integer","minimum":1,"description":"Task ID to delete."}},"required":["id"]}"#,
+    )?
+    let s_empty = mcp.Schema.parse(
+        r#"{"type":"object","properties":{}}"#,
+    )?
+
+    mcp.Catalog.new(
+        tools: [
+            mcp.Tool.new(
+                "rag_search",
+                "Search the local RAG index using BM25 + phrase matching and return ranked chunks with source citations and line numbers.",
+                move s_search,
+            ),
+            mcp.Tool.new(
+                "rag_fetch_url",
+                "Fetch an HTTP/HTTPS web page, strip scripts/styles/boilerplate, extract clean Markdown-like text, title, and links without modifying the index.",
+                move s_fetch_url,
+            ),
+            mcp.Tool.new(
+                "rag_index_url",
+                "Fetch an HTTP/HTTPS web page (optionally crawling same-origin links up to max_pages), extract clean text, and persist it into the local RAG index.",
+                move s_index_url,
+            ),
+            mcp.Tool.new(
+                "rag_index_text",
+                "Index or update a raw text document under a source identifier. Persists automatically to the local index file.",
+                move s_index_text,
+            ),
+            mcp.Tool.new(
+                "rag_index_path",
+                "Index a local file or recursively index supported text/code/HTML files in a directory. Skips common build/VCS folders automatically.",
+                move s_index_path,
+            ),
+            mcp.Tool.new(
+                "rag_list_sources",
+                "List all sources (files, notes, and URLs) currently indexed in the local RAG store with chunk and character counts.",
+                s_empty.clone(),
+            ),
+            mcp.Tool.new(
+                "rag_remove_source",
+                "Remove a source and all of its chunks from the local RAG index.",
+                move s_remove,
+            ),
+            mcp.Tool.new(
+                "rag_clear",
+                "Clear all documents and chunks from the local RAG index.",
+                s_empty.clone(),
+            ),
+            mcp.Tool.new(
+                "rag_stats",
+                "Return summary statistics for the local RAG index (path, source count, chunk count, unique terms).",
+                move s_empty,
+            ),
+            mcp.Tool.new(
+                "task_create",
+                "Create a persistent local task for the AI agent to track work items or follow-ups from RAG/web research.",
+                move s_task_create,
+            ),
+            mcp.Tool.new(
+                "task_list",
+                "List persistent local tasks, optionally filtered by status (todo, in_progress, done).",
+                move s_task_list,
+            ),
+            mcp.Tool.new(
+                "task_update",
+                "Update a local task's status (todo, in_progress, done), title, or notes.",
+                move s_task_update,
+            ),
+            mcp.Tool.new(
+                "task_delete",
+                "Delete a local task by ID.",
+                move s_task_delete,
+            ),
+        ],
+    )?
+}
+
+fn json_text_result<T: std.Json>(value: T) -> mcp.Tool.Result {
+    mcp.Tool.Result.text(std.json.encode<T>(value))
+}
+
+fn persist_rag_or_error(store: RagStore) -> Option<str> needs { std.sys.Fs } {
+    match try store.save() {
+        .Ok(_) => .None,
+        .Err(err) => .Some("failed to save index '${store.index_path}': ${err.kind}"),
+    }
+}
+
+fn persist_tasks_or_error(tasks: TaskStore) -> Option<str> needs { std.sys.Fs } {
+    match try tasks.save() {
+        .Ok(_) => .None,
+        .Err(err) => .Some("failed to save tasks '${tasks.path}': ${err.kind}"),
+    }
+}
+
+fn truncate_utf8(s: str, max_bytes: u64) -> str {
+    if s.len() <= max_bytes {
+        return s.clone()
+    }
+    let cut = s.floor_char_boundary(max_bytes)
+    s[0..cut].clone()
+}
+
+/// Dispatches an MCP `tools/call` invocation against `store` and `tasks`.
+pub fn handle_tool_call(
+    mut store: RagStore,
+    mut tasks: TaskStore,
+    call: mcp.Tool.Call,
+) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    match call.name {
+        "rag_index_text" => {
+            let args = match try call.decode<IndexTextArgs>() {
+                .Ok(a) => a,
+                .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+            }
+            if args.source.trim().is_empty() {
+                return mcp.Tool.Result.error("source must not be empty")
+            }
+            let title = args.title ?? ""
+            let chunk_size = args.chunk_size ?? DEFAULT_CHUNK_SIZE
+            let overlap = args.overlap ?? DEFAULT_CHUNK_OVERLAP
+            let now_ns = std.time.wall_ns()
+            let count = store.upsert_text(
+                args.source,
+                title,
+                args.text,
+                chunk_size,
+                overlap,
+                now_ns,
+            )
+            if persist_rag_or_error(store) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
+            json_text_result(IndexTextResponse {
+                source: args.source,
+                chunks_indexed: count,
+                total_sources: store.sources.len(),
+                total_chunks: store.chunks.len(),
+            })
+        }
+        "rag_index_path" => {
+            let args = match try call.decode<IndexPathArgs>() {
+                .Ok(a) => a,
+                .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+            }
+            let max_files = std.num.clamp(args.max_files ?? DEFAULT_MAX_FILES, 1, 5_000)
+            let chunk_size = args.chunk_size ?? DEFAULT_CHUNK_SIZE
+            let overlap = args.overlap ?? DEFAULT_CHUNK_OVERLAP
+            let st = match try std.sys.Fs.stat(args.path) {
+                .Ok(s) => s,
+                .Err(err) => {
+                    return mcp.Tool.Result.error("cannot access '${args.path}': ${err.kind}")
+                }
+            }
+            let files: Vec<str> = []
+            let skipped: u64 = 0
+            let errors: Vec<str> = []
+            match st.kind {
+                .Dir => collect_files(args.path, max_files, mut files, mut skipped, mut errors),
+                .File => files.push(args.path.clone()),
+                _ => return mcp.Tool.Result.error("'${args.path}' is neither a file nor a directory"),
+            }
+            let files_indexed: u64 = 0
+            let chunks_indexed: u64 = 0
+            let now_ns = std.time.wall_ns()
+            for i in 0..files.len() {
+                let fp = files[i]
+                let fst = match try std.sys.Fs.stat(fp) {
+                    .Ok(s) => s,
+                    .Err(err) => {
+                        errors.push("stat ${fp}: ${err.kind}")
+                        skipped = skipped + 1
+                        continue
+                    }
+                }
+                if fst.len > MAX_FILE_BYTES {
+                    skipped = skipped + 1
+                    continue
+                }
+                let content_opt: Option<str> = try std.sys.Fs.read_text(fp)
+                let content = match content_opt {
+                    .Some(c) => c,
+                    .None => {
+                        errors.push("read ${fp}: skipped (unreadable or invalid UTF-8)")
+                        skipped = skipped + 1
+                        continue
+                    }
+                }
+                let lower_fp = std.text.ascii_lower_str(fp)
+                let doc_title = fp.clone()
+                let doc_text = content.clone()
+                if lower_fp.ends_with(".html") || lower_fp.ends_with(".htm") {
+                    let page = extract_html(content)
+                    if !page.title.is_empty() {
+                        doc_title = page.title
+                    }
+                    doc_text = page.text
+                }
+                let added = store.upsert_text(
+                    fp,
+                    doc_title,
+                    doc_text,
+                    chunk_size,
+                    overlap,
+                    now_ns,
+                )
+                if added > 0 {
+                    files_indexed = files_indexed + 1
+                    chunks_indexed = chunks_indexed + added
+                } else {
+                    skipped = skipped + 1
+                }
+            }
+            if files_indexed > 0 {
+                if persist_rag_or_error(store) is .Some(msg) {
+                    return mcp.Tool.Result.error(msg)
+                }
+            }
+            json_text_result(IndexPathResponse {
+                path: args.path,
+                files_indexed,
+                files_skipped: skipped,
+                chunks_indexed,
+                errors,
+            })
+        }
+        "rag_fetch_url" => {
+            let args = match try call.decode<FetchUrlArgs>() {
+                .Ok(a) => a,
+                .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+            }
+            let max_chars = std.num.clamp(args.max_chars ?? 20_000, 500, 200_000)
+            let include_links = args.include_links ?? true
+            let fetched = match try fetch_url(args.url) {
+                .Ok(r) => r,
+                .Err(err) => return mcp.Tool.Result.error("fetch failed: ${err.message}"),
+            }
+            let page = extract_fetch_result(fetched)
+            let truncated = page.text.len() > max_chars
+            let text = if truncated { truncate_utf8(page.text, max_chars) } else { page.text }
+            let out_links = if include_links { page.links } else { [] }
+            json_text_result(FetchUrlResponse {
+                url: fetched.url,
+                title: page.title,
+                content_type: fetched.content_type,
+                text,
+                truncated,
+                links: out_links,
+            })
+        }
+        "rag_index_url" => {
+            let args = match try call.decode<IndexUrlArgs>() {
+                .Ok(a) => a,
+                .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+            }
+            if !validate_url(args.url) {
+                return mcp.Tool.Result.error("only valid http:// and https:// URLs are allowed")
+            }
+            let max_pages = std.num.clamp(args.max_pages ?? DEFAULT_MAX_PAGES, 1, 25)
+            let chunk_size = args.chunk_size ?? DEFAULT_CHUNK_SIZE
+            let overlap = args.overlap ?? DEFAULT_CHUNK_OVERLAP
+            let start_origin = url_origin(args.url)
+
+            let queue: Vec<str> = [args.url.clone()]
+            let visited = Set.new<str>()
+            let _ = visited.insert(args.url.clone())
+            let q_idx: u64 = 0
+
+            let pages_indexed: u64 = 0
+            let chunks_indexed: u64 = 0
+            let indexed_urls: Vec<str> = []
+            let errors: Vec<str> = []
+            let now_ns = std.time.wall_ns()
+
+            while q_idx < queue.len() && pages_indexed < max_pages {
+                let current_url = queue[q_idx]
+                q_idx = q_idx + 1
+                let fetched = match try fetch_url(current_url) {
+                    .Ok(r) => r,
+                    .Err(err) => {
+                        errors.push("${current_url}: ${err.message}")
+                        continue
+                    }
+                }
+                let page = extract_fetch_result(fetched)
+                let title = if page.title.is_empty() { current_url.clone() } else { page.title }
+                let added = store.upsert_text(
+                    current_url,
+                    title,
+                    page.text,
+                    chunk_size,
+                    overlap,
+                    now_ns,
+                )
+                if added > 0 {
+                    pages_indexed = pages_indexed + 1
+                    chunks_indexed = chunks_indexed + added
+                    indexed_urls.push(current_url.clone())
+                }
+                if max_pages > 1 {
+                    for k in 0..page.links.len() {
+                        if queue.len() >= max_pages * 3 {
+                            break
+                        }
+                        let link = page.links[k].clone()
+                        if url_origin(link) == start_origin && visited.insert(link.clone()) {
+                            queue.push(move link)
+                        }
+                    }
+                }
+            }
+            if pages_indexed > 0 {
+                if persist_rag_or_error(store) is .Some(msg) {
+                    return mcp.Tool.Result.error(msg)
+                }
+            }
+            json_text_result(IndexUrlResponse {
+                start_url: args.url,
+                pages_indexed,
+                chunks_indexed,
+                indexed_urls,
+                errors,
+            })
+        }
+        "rag_search" => {
+            let args = match try call.decode<SearchArgs>() {
+                .Ok(a) => a,
+                .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+            }
+            let top_k = std.num.clamp(args.top_k ?? 5, 1, 50)
+            let prefix = args.source_prefix ?? ""
+            let hits = store.search(args.query, top_k, prefix)
+            let count = hits.len()
+            json_text_result(SearchResponse {
+                query: args.query,
+                result_count: count,
+                hits,
+            })
+        }
+        "rag_list_sources" => {
+            let _ = match try call.decode<EmptyArgs>() {
+                .Ok(a) => a,
+                .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+            }
+            json_text_result(ListSourcesResponse {
+                source_count: store.sources.len(),
+                sources: store.sources.clone(),
+            })
+        }
+        "rag_remove_source" => {
+            let args = match try call.decode<RemoveSourceArgs>() {
+                .Ok(a) => a,
+                .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+            }
+            let removed = store.remove_source(args.source)
+            if removed > 0 {
+                if persist_rag_or_error(store) is .Some(msg) {
+                    return mcp.Tool.Result.error(msg)
+                }
+            }
+            json_text_result(RemoveSourceResponse {
+                source: args.source,
+                chunks_removed: removed,
+                remaining_sources: store.sources.len(),
+            })
+        }
+        "rag_clear" => {
+            let _ = match try call.decode<EmptyArgs>() {
+                .Ok(a) => a,
+                .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+            }
+            store.clear()
+            if persist_rag_or_error(store) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
+            json_text_result(store.stats())
+        }
+        "rag_stats" => {
+            let _ = match try call.decode<EmptyArgs>() {
+                .Ok(a) => a,
+                .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+            }
+            json_text_result(store.stats())
+        }
+        "task_create" => {
+            let args = match try call.decode<TaskCreateArgs>() {
+                .Ok(a) => a,
+                .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+            }
+            if args.title.trim().is_empty() {
+                return mcp.Tool.Result.error("task title must not be empty")
+            }
+            let now_ns = std.time.wall_ns()
+            let task = tasks.create(args.title.trim().clone(), args.notes ?? "", args.source ?? "", now_ns)
+            if persist_tasks_or_error(tasks) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
+            json_text_result(task)
+        }
+        "task_list" => {
+            let args = match try call.decode<TaskListArgs>() {
+                .Ok(a) => a,
+                .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+            }
+            let filter = match args.status {
+                .Some(s) => match normalize_task_status(s) {
+                    .Some(norm) => norm,
+                    .None => return mcp.Tool.Result.error("invalid status '$s' (use todo, in_progress, or done)"),
+                }
+                .None => "",
+            }
+            let items = tasks.list(filter)
+            let count = items.len()
+            json_text_result(TaskListResponse {
+                task_count: count,
+                tasks: items,
+            })
+        }
+        "task_update" => {
+            let args = match try call.decode<TaskUpdateArgs>() {
+                .Ok(a) => a,
+                .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+            }
+            let norm_status: Option<str> = match args.status {
+                .Some(s) => match normalize_task_status(s) {
+                    .Some(norm) => .Some(norm),
+                    .None => return mcp.Tool.Result.error("invalid status '$s' (use todo, in_progress, or done)"),
+                }
+                .None => .None,
+            }
+            let now_ns = std.time.wall_ns()
+            match tasks.update(args.id, norm_status, args.notes, args.title, now_ns) {
+                .Some(updated) => {
+                    if persist_tasks_or_error(tasks) is .Some(msg) {
+                        return mcp.Tool.Result.error(msg)
+                    }
+                    json_text_result(updated)
+                }
+                .None => mcp.Tool.Result.error("task ${args.id} not found"),
+            }
+        }
+        "task_delete" => {
+            let args = match try call.decode<TaskDeleteArgs>() {
+                .Ok(a) => a,
+                .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+            }
+            let deleted = tasks.delete(args.id)
+            if deleted {
+                if persist_tasks_or_error(tasks) is .Some(msg) {
+                    return mcp.Tool.Result.error(msg)
+                }
+            }
+            json_text_result(TaskDeleteResponse {
+                id: args.id,
+                deleted,
+            })
+        }
+        other => mcp.Tool.Result.error("unknown tool: $other"),
+    }
+}

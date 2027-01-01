@@ -1,0 +1,156 @@
+/// Tests for `blood_rag` chunking, BM25 ranking, HTML extraction, tasks, and MCP catalog.
+namespace blood_rag
+
+test "tokenize lowercases and drops stopwords" {
+    let toks = tokenize("The Quick Brown Fox jumps over 2_dogs and the cat.")
+    assert toks.contains("quick")
+    assert toks.contains("brown")
+    assert toks.contains("fox")
+    assert toks.contains("jumps")
+    assert toks.contains("2_dogs")
+    assert toks.contains("cat")
+    assert !toks.contains("the")
+    assert !toks.contains("and")
+    assert !toks.contains("over")
+}
+
+test "chunk_text splits long text with overlap and line ranges" {
+    let lines: Vec<str> = []
+    for i in 0..20 {
+        lines.push("Line ${i}: alpha beta gamma delta epsilon zeta eta theta iota.")
+    }
+    let doc = std.text.join(lines, "\n")
+    let chunks = chunk_text(doc, 220, 60)
+    assert chunks.len() >= 3
+    assert chunks[0].index == 0
+    assert chunks[0].start_line == 1
+    assert chunks[chunks.len() - 1].end_line == 20
+    assert chunks[1].start_line <= chunks[0].end_line
+}
+
+test "bm25 ranks relevant document first" {
+    let store = RagStore.new("mem.json")
+    let _ = store.upsert_text(
+        "docs/blood.md",
+        "Blood Language",
+        "Blood uses algebraic effects with needs and fails clauses for clean error handling.",
+    )
+    let _ = store.upsert_text(
+        "docs/cooking.md",
+        "Pasta Recipe",
+        "Boil salted water, add pasta, cook until al dente, and serve with basil sauce.",
+    )
+    let hits = store.search("algebraic effects fails", 3)
+    assert hits.len() >= 1
+    assert hits[0].source == "docs/blood.md"
+    assert hits[0].score > 0.0
+}
+
+test "upsert replaces previous chunks for same source and remove deletes them" {
+    let store = RagStore.new("mem.json")
+    let _ = store.upsert_text("notes/a.md", "A", "old unique token zebraxyz")
+    assert store.search("zebraxyz").len() == 1
+
+    let _ = store.upsert_text("notes/a.md", "A", "new unique token giraffeabc")
+    assert store.search("zebraxyz").len() == 0
+    assert store.search("giraffeabc").len() == 1
+    assert store.sources.len() == 1
+
+    let removed = store.remove_source("notes/a.md")
+    assert removed == 1
+    assert store.sources.len() == 0
+    assert store.chunks.len() == 0
+}
+
+test "source_prefix filters search results" {
+    let store = RagStore.new("mem.json")
+    let _ = store.upsert_text("src/auth.blood", "Auth", "token verification jwt secret")
+    let _ = store.upsert_text("docs/auth.md", "Auth Docs", "token verification jwt secret")
+    let hits = store.search("token verification", 5, "src/")
+    assert hits.len() == 1
+    assert hits[0].source == "src/auth.blood"
+}
+
+test "validate_url and link resolution handle safe and unsafe URLs" {
+    assert validate_url("https://example.com/docs")
+    assert validate_url("http://localhost:8080/page")
+    assert !validate_url("file:///etc/passwd")
+    assert !validate_url("javascript:alert(1)")
+    assert !validate_url("https://bad url.com")
+    assert url_origin("https://example.com/a/b?c=1") == "https://example.com"
+    assert resolve_link("https://example.com/docs/intro", "/docs/api#top") == .Some("https://example.com/docs/api")
+    assert resolve_link("https://example.com/docs/intro", "#local") == .None
+}
+
+test "decode_entities decodes named and numeric entities" {
+    assert decode_entities("A &amp; B &lt;tag&gt; &quot;ok&quot; &#39;hi&#39; &#x21;") == "A & B <tag> \"ok\" 'hi' !"
+}
+
+test "extract_html strips scripts and preserves headings, lists, and links" {
+    let html = r#"<!doctype html><html><head><title>Guide &amp; Docs</title><style>body{color:red}</style><script>var secret = 123;</script></head><body><!-- hidden --><h1>Getting Started</h1><p>Read the <a href="/docs/install">install guide</a>.</p><ul><li>Fast</li><li>Local</li></ul></body></html>"#
+    let page = extract_html(html, "https://example.com/")
+    assert page.title == "Guide & Docs"
+    assert page.text.contains("# Getting Started")
+    assert page.text.contains("- Fast")
+    assert page.text.contains("- Local")
+    assert !page.text.contains("secret")
+    assert !page.text.contains("color:red")
+    assert !page.text.contains("hidden")
+    assert page.links.contains("https://example.com/docs/install")
+}
+
+test "task store creates, filters, updates, and deletes tasks" {
+    let store = TaskStore.new("tasks.json")
+    let t1 = store.create("Index docs", "Use rag_index_url", "https://example.com", 100)
+    let t2 = store.create("Review hits", "", "", 101)
+    assert t1.id == 1
+    assert t2.id == 2
+    assert store.list("").len() == 2
+    assert store.list("todo").len() == 2
+
+    let upd = store.update(t1.id, .Some("done"), .Some("Indexed 3 pages"), .None, 200)
+    assert upd is .Some(_)
+    assert store.list("done").len() == 1
+    assert store.list("todo").len() == 1
+
+    assert store.delete(t2.id)
+    assert !store.delete(999)
+    assert store.list("").len() == 1
+}
+
+test "persistence round-trips through json on disk" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("blood_rag_test")?
+        defer {
+            let _ = try std.r#test.TempDir.close(move dir)
+        }
+        let idx_path = std.path.join(dir.path(), "index.json")
+        let task_path = std.path.join(dir.path(), "tasks.json")
+
+        let store = RagStore.new(idx_path.clone())
+        let _ = store.upsert_text("guide.md", "Setup", "Run blood test to verify your package.")
+        store.save()?
+
+        let reloaded = RagStore.load_or_new(idx_path)?
+        assert reloaded.sources.len() == 1
+        assert reloaded.chunks.len() == 1
+        let hits = reloaded.search("blood test")
+        assert hits.len() == 1
+        assert hits[0].source == "guide.md"
+
+        let ts = TaskStore.new(task_path.clone())
+        let _ = ts.create("Summarize guide", "Check setup steps", "guide.md", 42)
+        ts.save()?
+
+        let ts_reloaded = TaskStore.load_or_new(task_path)?
+        assert ts_reloaded.tasks.len() == 1
+        assert ts_reloaded.tasks[0].title == "Summarize guide"
+    }
+}
+
+test "build_catalog creates valid mcp catalog" {
+    let catalog = build_catalog()?
+    let cfg = mcp.Session.Config.new("blood_rag", "0.2.0")
+    let session = mcp.Session.new(cfg, move catalog)?
+    assert session.phase() is .Uninitialized
+}

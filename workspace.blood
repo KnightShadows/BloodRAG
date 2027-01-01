@@ -1,0 +1,8 @@
+Workspace {
+    members: [
+        "."
+        ".blood-src/pkg/jsonrpc"
+        ".blood-src/pkg/mcp"
+        ".blood-src/pkg/mcp/stdio"
+    ]
+}
