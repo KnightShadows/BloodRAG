@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="BloodRAG logo" width="260" />
+</p>
+
 # blood_rag (v0.3.0 pre-release)
 
 A fast, local-first **code & docs RAG + web extraction MCP server** written in [Blood](https://github.com/anomalyco/blood).
