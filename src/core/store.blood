@@ -133,9 +133,11 @@ pub fn RagStore.load_or_new(
 /// Maximum attempts waiting for an exclusive `.lock` file (~3 seconds total).
 const LOCK_MAX_ATTEMPTS: u64 = 120
 const LOCK_RETRY_MS: i64 = 25
+/// Treat lockfiles older than 30 seconds as abandoned (e.g. after a hard crash).
+const LOCK_STALE_NS: i64 = 30_000_000_000
 
 /// Acquires an exclusive advisory lockfile using `O_CREAT | O_EXCL` (`OpenHow.CreateNew`).
-/// Returns the lock path to remove on release.
+/// Recovers automatically from abandoned lockfiles older than `LOCK_STALE_NS`.
 fn acquire_lock(
     lock_path: str,
 ) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
@@ -156,6 +158,15 @@ fn acquire_lock(
         }
         if res {
             return
+        }
+        // Check for a stale lock left behind by a crashed process.
+        let st_opt: Option<std.sys.Stat> = try std.sys.Fs.stat(lock_path)
+        if st_opt is .Some(st) {
+            let now_ns = std.time.wall_ns()
+            if now_ns > st.modified.ns && (now_ns - st.modified.ns) > LOCK_STALE_NS {
+                let _ = try std.sys.Fs.remove(lock_path)
+                continue
+            }
         }
         attempt = attempt + 1
         if attempt >= LOCK_MAX_ATTEMPTS {

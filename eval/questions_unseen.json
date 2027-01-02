@@ -1,0 +1,22 @@
+[
+  {"q": "how does the server handle newline delimited messages over stdin and stdout", "expected": "stdio/runner.blood"},
+  {"q": "what happens when stdout pipe closes unexpectedly", "expected": "stdio/runner.blood"},
+  {"q": "how are tools resources and prompts registered and validated", "expected": "catalog.blood"},
+  {"q": "pagination page size for listing tools", "expected": "catalog.blood"},
+  {"q": "which protocol versions are supported modern and legacy", "expected": "version.blood"},
+  {"q": "how does session track initialize and ready lifecycle states", "expected": "session.blood"},
+  {"q": "how are cancelled requests handled", "expected": "session.blood"},
+  {"q": "how do I send progress notifications for a tool call", "expected": "session.blood"},
+  {"q": "how are line framing and oversized lines discarded", "expected": "frame.blood"},
+  {"q": "how are resource subscriptions filtered and acknowledged", "expected": "subscriptions.blood"},
+  {"q": "error codes for invalid params or resource not found", "expected": "error.blood"},
+  {"q": "json schema validation for tool input", "expected": "schema.blood"},
+  {"q": "multi round trip elicitation form or url input required", "expected": "input.blood"},
+  {"q": "how does the inbox wake up the runner from another thread", "expected": "stdio/inbox.blood"},
+  {"q": "server sent events sse parsing for http transport", "expected": "http/sse.blood"},
+  {"q": "oauth token exchange and discovery", "expected": "oauth/token.blood"},
+  {"q": "how are background tasks created and polled in mcp", "expected": "tasks/server.blood"},
+  {"q": "client side helper to connect and call tools", "expected": "client/client.blood"},
+  {"q": "webhook event delivery policy", "expected": "events/policy.blood"},
+  {"q": "overview of supported features and minimal stdio example", "expected": "README.md"}
+]
