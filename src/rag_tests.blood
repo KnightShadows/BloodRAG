@@ -280,6 +280,24 @@ test "chunk_text caps oversized single line on utf8 boundaries" {
     }
 }
 
+test "search limits chunks per source when max_per_source is set" {
+    let store = RagStore.new("mem.json")
+    // Force multiple chunks inside one file that all match "targetword".
+    let lines: Vec<str> = []
+    for i in 0..12 {
+        lines.push("Line ${i}: targetword repeated alpha beta gamma delta epsilon zeta eta theta.")
+    }
+    let _ = store.upsert_text("big.md", "Big", std.text.join(lines, "\n"), 180, 0)
+    let _ = store.upsert_text("other.md", "Other", "targetword concise note.")
+
+    let diverse = store.search("targetword", 5, "", 1)
+    assert diverse.len() == 2
+    assert diverse[0].source != diverse[1].source
+
+    let unlimited = store.search("targetword", 5, "", 0)
+    assert unlimited.len() >= 3
+}
+
 test "url_port parses explicit and default ports" {
     assert url_port("https://example.com/docs") == 443
     assert url_port("http://example.com/docs") == 80

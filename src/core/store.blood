@@ -405,11 +405,14 @@ pub fn RagStore.stats(store: RagStore) -> IndexStats {
 }
 
 /// Ranks chunks against `query` using Okapi BM25 with an exact-phrase substring bonus.
+/// When `max_per_source > 0`, returns at most that many chunks per source so a single large file
+/// cannot crowd out other relevant files. Pass `0` to disable per-source deduplication.
 pub fn RagStore.search(
     store: RagStore,
     query: str,
     top_k: u64 = 5,
     source_prefix: str = "",
+    max_per_source: u64 = 1,
 ) -> Vec<SearchHit> {
     let n_docs = store.chunks.len()
     if n_docs == 0 || top_k == 0 {
@@ -491,5 +494,22 @@ pub fn RagStore.search(
     })
 
     let limit = std.num.min(top_k, hits.len())
-    hits.slice(0, limit)
+    if max_per_source == 0 {
+        return hits.slice(0, limit)
+    }
+    let out: Vec<SearchHit> = []
+    let per_source = Map.new<str, u64>()
+    for i in 0..hits.len() {
+        if out.len() >= limit {
+            break
+        }
+        let h = hits[i]
+        let seen_count = per_source.lookup(h.source) ?? 0
+        if seen_count >= max_per_source {
+            continue
+        }
+        per_source.insert(h.source.clone(), seen_count + 1)
+        out.push(h.clone())
+    }
+    out
 }

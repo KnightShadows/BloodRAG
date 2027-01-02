@@ -4,6 +4,12 @@ All notable changes to `blood_rag` are documented here.
 
 ## Unreleased
 
+### Added
+- Per-source result diversity (`max_per_source`, default `1`, `0` = unlimited) in `RagStore.search()` and `rag_search`, lifting the 35-question repo eval to **85.7% Top-1 / 100.0% Top-5** and the 20-question unseen `pkg/mcp` eval to **70.0% Top-5**.
+- Stale-lock recovery (30 s TTL) in `acquire_lock()`.
+- POSIX benchmark script (`scripts/bench.sh`).
+- 20-question unseen codebase eval (`eval/questions_unseen.json`, `scripts/eval_unseen.ps1`).
+
 ### Security & Reliability
 - Resolve hostnames via `std.sys.Dns.resolve()`, reject any hostname returning a private/loopback/link-local/IPv6 address (blocking DNS-based SSRF such as `127.0.0.1.nip.io`), and pin the validated public IPv4 via `curl --resolve <host>:<port>:<ip>` on every redirect hop to prevent DNS rebinding.
 - Add `url_port()` helper for explicit and default ports (`80` / `443`) with test coverage.

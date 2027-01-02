@@ -52,6 +52,7 @@ pub struct SearchArgs {
     pub query: str
     pub top_k: Option<u64>
     pub source_prefix: Option<str>
+    pub max_per_source: Option<u64>
 }
 
 @derive(std.Json)
@@ -330,7 +331,7 @@ fn collect_files(
 /// Builds the MCP `Catalog` advertising all 13 `blood_rag` tools.
 pub fn build_catalog() -> mcp.Catalog fails { mcp.Error } {
     let s_search = mcp.Schema.parse(
-        r#"{"type":"object","properties":{"query":{"type":"string","description":"Search query (keywords, symbols, or natural language phrase)."},"top_k":{"type":"integer","minimum":1,"maximum":50,"description":"Maximum number of chunks to return (default 5)."},"source_prefix":{"type":"string","description":"Optional prefix filter on source paths, IDs, or URLs."}},"required":["query"]}"#,
+        r#"{"type":"object","properties":{"query":{"type":"string","description":"Search query (keywords, symbols, or natural language phrase)."},"top_k":{"type":"integer","minimum":1,"maximum":50,"description":"Maximum number of results to return (default 5)."},"source_prefix":{"type":"string","description":"Optional prefix filter on source paths, IDs, or URLs."},"max_per_source":{"type":"integer","minimum":0,"maximum":50,"description":"Max chunks returned per source file/URL (default 1 for diverse results; 0 = unlimited)."}},"required":["query"]}"#,
     )?
     let s_index_text = mcp.Schema.parse(
         r#"{"type":"object","properties":{"source":{"type":"string","description":"Unique identifier for this document (e.g. 'notes/setup.md'). Re-indexing replaces previous chunks."},"text":{"type":"string","description":"Full text content to chunk and index."},"title":{"type":"string","description":"Optional human-readable title (boosted during ranking)."},"chunk_size":{"type":"integer","minimum":128,"maximum":16000,"description":"Target chunk size in bytes (default 1200)."},"overlap":{"type":"integer","minimum":0,"description":"Overlap between adjacent chunks in bytes (default 200)."}},"required":["source","text"]}"#,
@@ -730,7 +731,8 @@ pub fn handle_tool_call(
             }
             let top_k = std.num.clamp(args.top_k ?? 5, 1, 50)
             let prefix = args.source_prefix ?? ""
-            let hits = store.search(args.query, top_k, prefix)
+            let max_per_source = std.num.clamp(args.max_per_source ?? 1, 0, 50)
+            let hits = store.search(args.query, top_k, prefix, max_per_source)
             let count = hits.len()
             json_text_result(SearchResponse {
                 query: args.query,

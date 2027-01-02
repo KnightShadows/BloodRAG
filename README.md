@@ -44,7 +44,7 @@ Plug it straight into any local AI client that supports MCP over **stdio** (Clau
 ### RAG Search & Indexing
 | Tool | Purpose |
 | --- | --- |
-| `rag_search` | Search indexed chunks (`query`, optional `top_k`, `source_prefix`) with ranked scores and line citations. |
+| `rag_search` | Search indexed chunks (`query`, optional `top_k`, `source_prefix`, `max_per_source` default `1` for diverse results; `0` = unlimited) with ranked scores and line citations. |
 | `rag_index_text` | Index or replace raw text under a `source` ID (`source`, `text`, optional `title`, `chunk_size`, `overlap`). |
 | `rag_index_path` | Index a local file or recursively index supported text/code/HTML files in a directory (skips `.git`, `node_modules`, `target`, `dist`, `build`, `.venv`, and files > 2 MiB). |
 | `rag_list_sources` | List all indexed sources (files, notes, and URLs) with chunk and character counts. |
@@ -93,7 +93,7 @@ BloodRAG/
 
 ## Benchmarks
 
-Reproduce with [`scripts/bench.ps1`](scripts/bench.ps1) using `blood build blood_rag.main -o blood_rag.exe --offline` (synthetic ~150-byte Markdown files, one chunk per file, end-to-end via MCP stdio):
+Reproduce with [`scripts/bench.ps1`](scripts/bench.ps1) (Windows) or [`scripts/bench.sh`](scripts/bench.sh) (Linux/macOS) using `blood build blood_rag.main -o blood_rag.exe --offline` (synthetic ~150-byte Markdown files, one chunk per file, end-to-end via MCP stdio):
 
 | Files | Cold Index | Re-index (Unchanged) | Cold Load + Search | Index Size |
 | ---: | ---: | ---: | ---: | ---: |
@@ -109,7 +109,10 @@ Measured with [`scripts/eval.ps1`](scripts/eval.ps1) on 35 real questions ([`eva
 | --- | ---: | ---: |
 | Baseline | 23 / 35 (65.7%) | 32 / 35 (91.4%) |
 | + camelCase & snake_case split | 28 / 35 (80.0%) | 34 / 35 (97.1%) |
-| + Unicode tokens & long-line cap | **29 / 35 (82.9%)** | **34 / 35 (97.1%)** |
+| + Unicode tokens & long-line cap | 29 / 35 (82.9%) | 34 / 35 (97.1%) |
+| + per-source diversity (`max_per_source: 1`) | **30 / 35 (85.7%)** | **35 / 35 (100.0%)** |
+
+On an unseen 20-question eval over Blood's `pkg/mcp` (81 files, 1,460 chunks, no tuning): **7 / 20 (35.0%) Top-1**, **14 / 20 (70.0%) Top-5**.
 
 ## Requirements
 
