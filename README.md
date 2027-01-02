@@ -101,18 +101,14 @@ Reproduce with [`scripts/bench.ps1`](scripts/bench.ps1) (Windows) or [`scripts/b
 | 1,000 | 200 ms | 96 ms | 30 ms | 0.81 MB |
 | 10,000 | 3,307 ms | 1,173 ms | 112 ms | 8.19 MB |
 
-## Search Quality (Phase 4)
+## Search Quality (v1.0.5)
 
-Measured with [`scripts/eval.ps1`](scripts/eval.ps1) on 35 real questions ([`eval/questions.json`](eval/questions.json)) over this repository (`src/`, `README.md`, `package.blood`). Full notes in [`eval/RESULTS.md`](eval/RESULTS.md).
+Measured with [`scripts/eval.py`](scripts/eval.py) (cross-platform Python, runs in CI) on 35 repository questions ([`eval/questions.json`](eval/questions.json)) and 20 unseen questions over Blood's `pkg/mcp` ([`eval/questions_unseen.json`](eval/questions_unseen.json)). Full history in [`eval/RESULTS.md`](eval/RESULTS.md).
 
-| Stage | Top-1 | Top-5 |
+| Eval | Top-1 | Top-5 |
 | --- | ---: | ---: |
-| Baseline | 23 / 35 (65.7%) | 32 / 35 (91.4%) |
-| + camelCase & snake_case split | 28 / 35 (80.0%) | 34 / 35 (97.1%) |
-| + Unicode tokens & long-line cap | 29 / 35 (82.9%) | 34 / 35 (97.1%) |
-| + per-source diversity (`max_per_source: 1`) | **30 / 35 (85.7%)** | **35 / 35 (100.0%)** |
-
-On an unseen 20-question eval over Blood's `pkg/mcp` (81 files, 1,460 chunks, no tuning): **7 / 20 (35.0%) Top-1**, **14 / 20 (70.0%) Top-5**.
+| Repo (35 questions, v1.0.5) | 27 / 35 (77.1%) | **35 / 35 (100.0%)** |
+| Unseen `pkg/mcp` (20 questions, v1.0.5) | 6 / 20 (30.0%) | **14 / 20 (70.0%)** |
 
 ## Requirements
 

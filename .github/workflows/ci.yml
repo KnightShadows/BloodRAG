@@ -72,3 +72,7 @@ jobs:
 
       - name: Build
         run: blood build blood_rag.main -o ${{ matrix.bin }} --offline
+
+      - name: Run search quality eval
+        shell: bash
+        run: python3 scripts/eval.py --exe "./${{ matrix.bin }}" --questions eval/questions.json
