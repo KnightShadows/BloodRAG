@@ -2,7 +2,7 @@
 
 All notable changes to `blood_rag` are documented here.
 
-## Unreleased
+## v1.0.0 (Stable)
 
 ### Added
 - Per-source result diversity (`max_per_source`, default `1`, `0` = unlimited) in `RagStore.search()` and `rag_search`, lifting the 35-question repo eval to **85.7% Top-1 / 100.0% Top-5** and the 20-question unseen `pkg/mcp` eval to **70.0% Top-5**.

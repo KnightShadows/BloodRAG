@@ -1,6 +1,6 @@
 Package {
     name: "blood_rag"
-    version: "0.3.0"
+    version: "1.0.0"
     src: "src"
     entry: "blood_rag.main"
     toolchain: "0.0.30"
