@@ -343,6 +343,44 @@ test "is_supported_file checks basename and rejects secret extensions" {
     assert !is_supported_file(".env")
 }
 
+test "remove_sources_batch removes multiple sources in one pass" {
+    let store = RagStore.new("mem.json")
+    let _ = store.upsert_text("a.md", "A", "alpha one")
+    let _ = store.upsert_text("b.md", "B", "beta two")
+    let _ = store.upsert_text("c.md", "C", "gamma three")
+    let targets = Set.new<str>()
+    let _ = targets.insert("a.md")
+    let _ = targets.insert("c.md")
+    let removed = store.remove_sources_batch(targets)
+    assert removed == 2
+    assert store.sources.len() == 1
+    assert store.sources[0].source == "b.md"
+    assert store.search("alpha").len() == 0
+    assert store.search("gamma").len() == 0
+    assert store.search("beta").len() == 1
+}
+
+test "reload_if_changed sees external clear" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("blood_rag_reload")?
+        defer {
+            let _ = try std.r#test.TempDir.close(move dir)
+        }
+        let idx_path = std.path.join(dir.path(), "shared.json")
+        let client_a = RagStore.new(idx_path.clone())
+        let _ = client_a.upsert_text("a.md", "A", "unique_keep_me")
+        client_a.save()?
+
+        let client_b = RagStore.load_or_new(idx_path)?
+        client_b.clear()
+        client_b.save()?
+
+        client_a.reload_if_changed()?
+        assert client_a.sources.len() == 0
+        assert client_a.search("unique_keep_me").len() == 0
+    }
+}
+
 test "url_port parses explicit and default ports" {
     assert url_port("https://example.com/docs") == 443
     assert url_port("http://example.com/docs") == 80

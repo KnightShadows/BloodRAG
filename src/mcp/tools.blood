@@ -524,7 +524,18 @@ fn reload_tasks_or_error(mut tasks: TaskStore) -> Option<str> needs { std.sys.Fs
     }
 }
 
-fn persist_rag_unlocked(store: RagStore) -> Option<str> needs { std.sys.Fs } {
+fn reload_rag_if_changed_or_error(mut store: RagStore) -> Option<str> needs { std.sys.Fs } {
+    try {
+        store.reload_if_changed()?
+        .None
+    } catch {
+        std.sys.IoError { kind, path } => .Some("failed to reload index '$path': $kind"),
+        std.Malformed { at } => .Some("invalid UTF-8 in index '${store.index_path}' at byte $at"),
+        std.json.Bad { .. } => .Some("corrupt JSON in index '${store.index_path}'"),
+    }
+}
+
+fn persist_rag_unlocked(mut store: RagStore) -> Option<str> needs { std.sys.Fs } {
     match try store.save_unlocked() {
         .Ok(_) => .None,
         .Err(err) => .Some("failed to save index '${store.index_path}': ${err.kind}"),
@@ -606,7 +617,7 @@ pub fn handle_tool_call(
                 overlap,
                 now_ns,
             )
-            if persist_rag_unlocked(store) is .Some(msg) {
+            if persist_rag_unlocked(mut store) is .Some(msg) {
                 return mcp.Tool.Result.error(msg)
             }
             json_text_result(IndexTextResponse {
@@ -650,6 +661,9 @@ pub fn handle_tool_call(
                 }
                 _ => return mcp.Tool.Result.error("'${args.path}' is neither a file nor a directory"),
             }
+            // Refresh in-memory view BEFORE checking unchanged files so another client's
+            // `rag_clear` or edits are respected immediately.
+            let _ = reload_rag_if_changed_or_error(mut store)
             // Read and clean files BEFORE locking so we hold the lock only for reload+apply+save.
             let prepared: Vec<PreparedDoc> = []
             let seen_norm = Set.new<str>()
@@ -716,10 +730,36 @@ pub fn handle_tool_call(
             let files_removed: u64 = 0
             let chunks_indexed: u64 = 0
             let now_ns = std.time.wall_ns()
+
+            // Collect all sources to remove in ONE linear pass (O(N) instead of O(N^2)).
+            let to_remove = Set.new<str>()
+            for i in 0..prepared.len() {
+                let _ = to_remove.insert(prepared[i].source.clone())
+            }
+            if st.kind is .Dir {
+                let root_norm = normalize_for_cmp(args.path)
+                for i in 0..store.sources.len() {
+                    let src = store.sources[i].source
+                    let src_norm = normalize_for_cmp(src)
+                    if src_norm.starts_with("${root_norm}/") && !seen_norm.contains(src_norm) {
+                        let exists_opt: Option<bool> = try std.sys.Fs.exists(src)
+                        if exists_opt is .Some(false) {
+                            let _ = to_remove.insert(src.clone())
+                            files_removed = files_removed + 1
+                        }
+                    }
+                }
+            }
+            // Track which prepared sources previously existed (so emptied files count as removed).
+            let prev_sources = Set.new<str>()
+            for i in 0..store.sources.len() {
+                let _ = prev_sources.insert(store.sources[i].source.clone())
+            }
+            let _ = store.remove_sources_batch(to_remove)
+
             for i in 0..prepared.len() {
                 let doc = prepared[i]
-                let had_source = store.sources.len()
-                let added = store.upsert_text(
+                let added = store.append_text(
                     doc.source,
                     doc.title,
                     doc.text,
@@ -733,34 +773,14 @@ pub fn handle_tool_call(
                     files_indexed = files_indexed + 1
                     chunks_indexed = chunks_indexed + added
                 } else {
-                    if store.sources.len() < had_source {
+                    if prev_sources.contains(doc.source) {
                         files_removed = files_removed + 1
                     }
                     skipped = skipped + 1
                 }
             }
-            // Remove previously indexed files under this directory ONLY if they no longer exist on disk.
-            // This prevents partial scans (`max_files`) or unreadable subfolders from pruning valid files.
-            if st.kind is .Dir {
-                let root_norm = normalize_for_cmp(args.path)
-                let to_remove: Vec<str> = []
-                for i in 0..store.sources.len() {
-                    let src = store.sources[i].source
-                    let src_norm = normalize_for_cmp(src)
-                    if src_norm.starts_with("${root_norm}/") && !seen_norm.contains(src_norm) {
-                        let exists_opt: Option<bool> = try std.sys.Fs.exists(src)
-                        if exists_opt is .Some(false) {
-                            to_remove.push(src.clone())
-                        }
-                    }
-                }
-                for i in 0..to_remove.len() {
-                    let _ = store.remove_source(to_remove[i])
-                    files_removed = files_removed + 1
-                }
-            }
             if files_indexed > 0 || files_removed > 0 {
-                if persist_rag_unlocked(store) is .Some(msg) {
+                if persist_rag_unlocked(mut store) is .Some(msg) {
                     return mcp.Tool.Result.error(msg)
                 }
             }
@@ -885,7 +905,7 @@ pub fn handle_tool_call(
                     }
                 }
                 if pages_indexed > 0 {
-                    if persist_rag_unlocked(store) is .Some(msg) {
+                    if persist_rag_unlocked(mut store) is .Some(msg) {
                         return mcp.Tool.Result.error(msg)
                     }
                 }
@@ -903,7 +923,7 @@ pub fn handle_tool_call(
                 .Ok(a) => a,
                 .Err(bad) => return mcp.Tool.Result.error(bad.format()),
             }
-            let _ = reload_rag_or_error(mut store)
+            let _ = reload_rag_if_changed_or_error(mut store)
             let top_k = std.num.clamp(args.top_k ?? 5, 1, 50)
             let prefix = args.source_prefix ?? ""
             let max_per_source = std.num.clamp(args.max_per_source ?? 1, 0, 50)
@@ -920,6 +940,7 @@ pub fn handle_tool_call(
                 .Ok(a) => a,
                 .Err(bad) => return mcp.Tool.Result.error(bad.format()),
             }
+            let _ = reload_rag_if_changed_or_error(mut store)
             json_text_result(ListSourcesResponse {
                 source_count: store.sources.len(),
                 sources: store.sources.clone(),
@@ -942,7 +963,7 @@ pub fn handle_tool_call(
             }
             let removed = store.remove_source(args.source)
             if removed > 0 {
-                if persist_rag_unlocked(store) is .Some(msg) {
+                if persist_rag_unlocked(mut store) is .Some(msg) {
                     return mcp.Tool.Result.error(msg)
                 }
             }
@@ -965,7 +986,7 @@ pub fn handle_tool_call(
                 let _ = try std.sys.Fs.remove(lock_path)
             }
             store.clear()
-            if persist_rag_unlocked(store) is .Some(msg) {
+            if persist_rag_unlocked(mut store) is .Some(msg) {
                 return mcp.Tool.Result.error(msg)
             }
             json_text_result(store.stats())
@@ -975,6 +996,7 @@ pub fn handle_tool_call(
                 .Ok(a) => a,
                 .Err(bad) => return mcp.Tool.Result.error(bad.format()),
             }
+            let _ = reload_rag_if_changed_or_error(mut store)
             json_text_result(store.stats())
         }
         "task_create" => {

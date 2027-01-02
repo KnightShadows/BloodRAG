@@ -76,6 +76,9 @@ pub struct RagStore {
     priv doc_tfs: Vec<Map<str, u64>>
     priv doc_freq: Map<str, u64>
     priv total_tokens: u64
+    // Last observed on-disk snapshot stamp so unchanged searches skip JSON decoding.
+    priv last_disk_size: u64
+    priv last_disk_mtime_ns: i64
 }
 
 /// Creates a fresh empty `RagStore` pointing at `index_path`.
@@ -88,6 +91,17 @@ pub fn RagStore.new(index_path: str) -> RagStore {
         doc_tfs: [],
         doc_freq: Map.new<str, u64>(),
         total_tokens: 0,
+        last_disk_size: 0,
+        last_disk_mtime_ns: 0,
+    }
+}
+
+/// Reads `(len, modified.ns)` for `path`, or `(0, 0)` if missing/unreadable.
+fn file_stamp(path: str) -> (u64, i64) needs { std.sys.Fs } {
+    let st_opt: Option<std.sys.Stat> = try std.sys.Fs.stat(path)
+    match st_opt {
+        .Some(st) => (st.len, st.modified.ns),
+        .None => (0, 0),
     }
 }
 
@@ -98,6 +112,7 @@ pub fn RagStore.load_or_new(
     if !std.sys.Fs.exists(index_path)? {
         return RagStore.new(index_path)
     }
+    let (disk_len, disk_mtime) = file_stamp(index_path)
     let raw = std.sys.Fs.read_text(index_path)?
     if raw.trim().is_empty() {
         return RagStore.new(index_path)
@@ -129,6 +144,8 @@ pub fn RagStore.load_or_new(
         doc_tfs: [],
         doc_freq: Map.new<str, u64>(),
         total_tokens: 0,
+        last_disk_size: disk_len,
+        last_disk_mtime_ns: disk_mtime,
     }
     rebuild_index(mut store)
     store
@@ -191,12 +208,26 @@ pub fn RagStore.reload_from_disk(
     store.doc_tfs = fresh.doc_tfs
     store.doc_freq = fresh.doc_freq
     store.total_tokens = fresh.total_tokens
+    store.last_disk_size = fresh.last_disk_size
+    store.last_disk_mtime_ns = fresh.last_disk_mtime_ns
+}
+
+/// Reloads `store` from disk only if the file size or mtime changed since last load/save.
+/// Avoids expensive JSON decoding on read-heavy workloads when nothing changed.
+pub fn RagStore.reload_if_changed(
+    mut store: RagStore,
+) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let (disk_len, disk_mtime) = file_stamp(store.index_path)
+    if disk_len == store.last_disk_size && disk_mtime == store.last_disk_mtime_ns {
+        return
+    }
+    store.reload_from_disk()?
 }
 
 /// Atomically writes the current index snapshot to `store.index_path`.
 /// Caller holds the lockfile when performing reload-apply-save transactions.
 pub fn RagStore.save_unlocked(
-    store: RagStore,
+    mut store: RagStore,
 ) needs { std.sys.Fs } fails { std.sys.IoError } {
     match try std.path.parent(store.index_path) {
         .Ok(parent) => {
@@ -214,12 +245,15 @@ pub fn RagStore.save_unlocked(
     }
     let json = std.json.encode<IndexSnapshot>(snap)
     std.sys.Fs.write_atomic(store.index_path, std.bytes.of_str(json).view_of())?
+    let (disk_len, disk_mtime) = file_stamp(store.index_path)
+    store.last_disk_size = disk_len
+    store.last_disk_mtime_ns = disk_mtime
 }
 
 /// Atomically writes the current index snapshot to `store.index_path` under an exclusive
 /// `O_CREAT | O_EXCL` lockfile (`<index_path>.lock`).
 pub fn RagStore.save(
-    store: RagStore,
+    mut store: RagStore,
 ) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let lock_path = "${store.index_path}.lock"
     acquire_lock(lock_path)?
@@ -315,9 +349,9 @@ pub fn RagStore.is_unchanged(
     false
 }
 
-/// Incrementally replaces any existing chunks for `source` with freshly chunked `text`.
-/// Returns the number of chunks created.
-pub fn RagStore.upsert_text(
+/// Appends chunks for `source` assuming any prior version has already been removed.
+/// Used with `remove_sources_batch` to turn N-file updates from O(N^2) into O(N).
+pub fn RagStore.append_text(
     mut store: RagStore,
     source: str,
     title: str,
@@ -328,7 +362,6 @@ pub fn RagStore.upsert_text(
     file_size: u64 = 0,
     file_mtime_ns: i64 = 0,
 ) -> u64 {
-    let _ = store.remove_source(source)
     let sliced = chunk_text(text, chunk_size, overlap)
     if sliced.is_empty() {
         return 0
@@ -368,6 +401,60 @@ pub fn RagStore.upsert_text(
         overlap,
     })
     count
+}
+
+/// Removes all chunks and metadata for every source ID present in `targets` in a single O(N) pass.
+/// Returns the number of chunks removed.
+pub fn RagStore.remove_sources_batch(mut store: RagStore, targets: Set<str>) -> u64 {
+    if targets.is_empty() {
+        return 0
+    }
+    let kept_chunks: Vec<ChunkRecord> = []
+    let kept_tfs: Vec<Map<str, u64>> = []
+    let removed: u64 = 0
+    for i in 0..store.chunks.len() {
+        if targets.contains(store.chunks[i].source) {
+            let tf = store.doc_tfs[i]
+            remove_tf_from_doc_freq(mut store.doc_freq, tf)
+            let tc = store.chunks[i].token_count
+            if store.total_tokens >= tc {
+                store.total_tokens = store.total_tokens - tc
+            } else {
+                store.total_tokens = 0
+            }
+            removed = removed + 1
+        } else {
+            kept_chunks.push(store.chunks[i].clone())
+            kept_tfs.push(store.doc_tfs[i].clone())
+        }
+    }
+    let kept_sources: Vec<SourceSummary> = []
+    for i in 0..store.sources.len() {
+        if !targets.contains(store.sources[i].source) {
+            kept_sources.push(store.sources[i].clone())
+        }
+    }
+    store.chunks = move kept_chunks
+    store.doc_tfs = move kept_tfs
+    store.sources = move kept_sources
+    removed
+}
+
+/// Incrementally replaces any existing chunks for `source` with freshly chunked `text`.
+/// Returns the number of chunks created.
+pub fn RagStore.upsert_text(
+    mut store: RagStore,
+    source: str,
+    title: str,
+    text: str,
+    chunk_size: u64 = DEFAULT_CHUNK_SIZE,
+    overlap: u64 = DEFAULT_CHUNK_OVERLAP,
+    updated_ns: i64 = 0,
+    file_size: u64 = 0,
+    file_mtime_ns: i64 = 0,
+) -> u64 {
+    let _ = store.remove_source(source)
+    store.append_text(source, title, text, chunk_size, overlap, updated_ns, file_size, file_mtime_ns)
 }
 
 /// Incrementally removes all chunks and metadata associated with `source`.

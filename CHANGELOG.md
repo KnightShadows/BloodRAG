@@ -2,6 +2,14 @@
 
 All notable changes to `blood_rag` are documented here.
 
+## v1.0.3
+
+### Fixed
+- **Stale unchanged check after `rag_clear`**: `rag_index_path` now refreshes from disk via `reload_if_changed()` before checking unchanged files (and still reloads unconditionally under the lock before applying).
+- **`rag_list_sources` and `rag_stats` freshness**: both now call `reload_if_changed()` so concurrent clients see newly added/removed documents.
+- **Fast search reloads**: `RagStore.reload_if_changed()` tracks `(last_disk_size, last_disk_mtime_ns)` and skips JSON decoding when the index file on disk hasn't changed.
+- **Eliminated quadratic re-indexing**: added `RagStore.remove_sources_batch()` and `RagStore.append_text()` so `rag_index_path` removes all updated/deleted sources in a single O(N) pass instead of copying arrays per file.
+
 ## v1.0.2
 
 ### Fixed
