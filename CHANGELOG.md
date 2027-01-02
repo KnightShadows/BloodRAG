@@ -2,6 +2,12 @@
 
 All notable changes to `blood_rag` are documented here.
 
+## v1.0.5
+
+### Fixed
+- **Bump `INDEX_VERSION` from `4` to `5`**: forces existing v1.0.3/v1.0.4 indexes to re-index with relative-path titles, full UTF-8 HTML entity decoding, and preserved `<pre>` indentation. Users upgrading should re-run `rag_index_path` (and re-fetch any indexed URLs).
+- **Preserve `<pre>` indentation across `<br>` / `<div>` breaks**: emits the preserve sentinel after tag-inserted newlines while inside `<pre>` blocks.
+
 ## v1.0.4
 
 ### Fixed

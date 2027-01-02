@@ -126,6 +126,10 @@ test "extract_html preserves indentation inside pre blocks" {
     let page = extract_html(html)
     assert page.text.contains("def greet(name):\n    if name:\n        return name")
     assert page.text.contains("Done.")
+
+    let html_br = "<pre>def f():<br>    return 1<div>        # nested</div></pre>"
+    let page_br = extract_html(html_br)
+    assert page_br.text.contains("def f():\n    return 1\n        # nested")
 }
 
 test "extract_html preserves text after script containing angle brackets" {

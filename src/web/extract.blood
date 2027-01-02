@@ -753,7 +753,10 @@ pub fn extract_html(raw_html: str, base_url: str = "") -> ExtractedPage {
                     "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div"
                     | "section" | "article" | "header" | "footer" | "main"
                     | "li" | "tr" | "blockquote" => {
-                        if svg_depth == 0 { text_buf.push_byte(10) }
+                        if svg_depth == 0 {
+                            text_buf.push_byte(10)
+                            if in_pre { text_buf.push_str(PRE_LINE_MARKER) }
+                        }
                     }
                     _ => ()
                 }
@@ -783,7 +786,10 @@ pub fn extract_html(raw_html: str, base_url: str = "") -> ExtractedPage {
                     "h4" | "h5" | "h6" => { if svg_depth == 0 { text_buf.push_str("\n#### ") } }
                     "li" => { if svg_depth == 0 { text_buf.push_str("\n- ") } }
                     "br" | "hr" | "p" | "div" | "section" | "article" | "tr" | "blockquote" => {
-                        if svg_depth == 0 { text_buf.push_byte(10) }
+                        if svg_depth == 0 {
+                            text_buf.push_byte(10)
+                            if in_pre { text_buf.push_str(PRE_LINE_MARKER) }
+                        }
                     }
                     "td" | "th" => { if svg_depth == 0 { text_buf.push_str(" | ") } }
                     "a" => {

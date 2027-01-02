@@ -1,8 +1,8 @@
 /// Persistent local BM25 RAG index store backed by JSON on disk with incremental updates.
 namespace blood_rag
 
-/// Current index file format version (bump whenever tokenizer, chunker, or metadata changes).
-pub const INDEX_VERSION: u64 = 4
+/// Current index file format version (bump whenever tokenizer, chunker, or extraction output changes).
+pub const INDEX_VERSION: u64 = 5
 
 /// BM25 tuning parameters (standard Okapi BM25 defaults).
 const BM25_K1: f64 = 1.2
