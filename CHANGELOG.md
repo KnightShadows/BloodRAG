@@ -2,6 +2,13 @@
 
 All notable changes to `blood_rag` are documented here.
 
+## Unreleased
+
+### Security & Reliability
+- Resolve hostnames via `std.sys.Dns.resolve()`, reject any hostname returning a private/loopback/link-local/IPv6 address (blocking DNS-based SSRF such as `127.0.0.1.nip.io`), and pin the validated public IPv4 via `curl --resolve <host>:<port>:<ip>` on every redirect hop to prevent DNS rebinding.
+- Add `url_port()` helper for explicit and default ports (`80` / `443`) with test coverage.
+- Upgrade `RagStore.save()` to use an exclusive `O_CREAT | O_EXCL` lockfile (`std.sys.OpenHow.CreateNew`) with retry/backoff and `defer` cleanup.
+
 ## v0.3.0 (pre-release)
 
 ### Fixed

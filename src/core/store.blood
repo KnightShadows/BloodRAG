@@ -130,11 +130,46 @@ pub fn RagStore.load_or_new(
     store
 }
 
-/// Atomically writes the current index snapshot to `store.index_path`.
-/// Uses a temporary sibling lock file to reduce races between concurrent MCP clients.
+/// Maximum attempts waiting for an exclusive `.lock` file (~3 seconds total).
+const LOCK_MAX_ATTEMPTS: u64 = 120
+const LOCK_RETRY_MS: i64 = 25
+
+/// Acquires an exclusive advisory lockfile using `O_CREAT | O_EXCL` (`OpenHow.CreateNew`).
+/// Returns the lock path to remove on release.
+fn acquire_lock(
+    lock_path: str,
+) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let attempt: u64 = 0
+    while true {
+        let res = try {
+            let fd = std.sys.Fs.open(lock_path, std.sys.OpenHow.CreateNew)?
+            std.sys.Fs.close(move fd)?
+            true
+        } catch {
+            std.sys.IoError { kind, path } => {
+                if kind is .Exists {
+                    false
+                } else {
+                    fail std.sys.IoError { kind, path }
+                }
+            }
+        }
+        if res {
+            return
+        }
+        attempt = attempt + 1
+        if attempt >= LOCK_MAX_ATTEMPTS {
+            fail std.sys.IoError { kind: .Exists, path: lock_path.clone() }
+        }
+        std.time.sleep(std.time.millis(LOCK_RETRY_MS))
+    }
+}
+
+/// Atomically writes the current index snapshot to `store.index_path` under an exclusive
+/// `O_CREAT | O_EXCL` lockfile (`<index_path>.lock`).
 pub fn RagStore.save(
     store: RagStore,
-) needs { std.sys.Fs } fails { std.sys.IoError } {
+) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     match try std.path.parent(store.index_path) {
         .Ok(parent) => {
             if !parent.is_empty() && parent != "." && !std.sys.Fs.exists(parent)? {
@@ -144,6 +179,10 @@ pub fn RagStore.save(
         .Err(_) => ()
     }
     let lock_path = "${store.index_path}.lock"
+    acquire_lock(lock_path)?
+    defer {
+        let _ = try std.sys.Fs.remove(lock_path)
+    }
     let snap = IndexSnapshot {
         version: INDEX_VERSION,
         next_chunk_id: store.next_chunk_id,
@@ -151,11 +190,6 @@ pub fn RagStore.save(
         sources: store.sources.clone(),
     }
     let json = std.json.encode<IndexSnapshot>(snap)
-    // Best-effort atomic rename with lock marker cleanup.
-    let _ = try std.sys.Fs.write_atomic(lock_path, std.bytes.of_str("locked").view_of())
-    defer {
-        let _ = try std.sys.Fs.remove(lock_path)
-    }
     std.sys.Fs.write_atomic(store.index_path, std.bytes.of_str(json).view_of())?
 }
 

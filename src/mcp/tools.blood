@@ -438,7 +438,7 @@ fn json_text_result<T: std.Json>(value: T) -> mcp.Tool.Result {
     mcp.Tool.Result.text(std.json.encode<T>(value))
 }
 
-fn persist_rag_or_error(store: RagStore) -> Option<str> needs { std.sys.Fs } {
+fn persist_rag_or_error(store: RagStore) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
     match try store.save() {
         .Ok(_) => .None,
         .Err(err) => .Some("failed to save index '${store.index_path}': ${err.kind}"),
@@ -466,7 +466,7 @@ pub fn handle_tool_call(
     mut tasks: TaskStore,
     allowed_dirs: [str],
     call: mcp.Tool.Call,
-) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Dns } {
     match call.name {
         "rag_index_text" => {
             let args = match try call.decode<IndexTextArgs>() {

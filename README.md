@@ -35,9 +35,9 @@ Plug it straight into any local AI client that supports MCP over **stdio** (Clau
 - **Dual-Era MCP Support**: Built on Blood's first-party `mcp` + `mcp.stdio` packages (`2025-06-18`, `2025-11-25`, and `2026-07-28`).
 - **Atomic Persistence**: Both the RAG index (`--index PATH` or `BLOOD_RAG_INDEX`, default `blood_rag_index.json`) and task store save atomically to disk.
 - **Safety notes**:
-  - Give each concurrent MCP client its own `--index` file (concurrent writes to the same file are not yet coordinated with exclusive OS locking).
+  - `RagStore.save()` now uses an exclusive `O_CREAT | O_EXCL` lockfile (`<index_path>.lock`) with retry/backoff and atomic replacement. For heavy multi-process write workloads, separate `--index` files per client are still recommended.
   - Pass `--allow-dir DIR` (or set `BLOOD_RAG_ALLOW_DIRS`) to restrict `rag_index_path` to specific folders; without it, any path without `..` is accepted.
-  - Web fetching blocks all IPv6 literals, private/local IPv4 literals, and shorthand/mapped/encoded bypasses (including after redirects). DNS-based rebinding protection (e.g. `127.0.0.1.nip.io` via `curl --resolve`) is planned before 1.0.
+  - Web fetching resolves hostnames via `std.sys.Dns`, rejects every response containing a private/local/IPv6 address (blocking `127.0.0.1.nip.io`, etc.), and pins the validated public IPv4 with `curl --resolve` on every redirect hop to prevent DNS rebinding.
 
 ## MCP Tools (13)
 

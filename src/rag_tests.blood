@@ -280,6 +280,13 @@ test "chunk_text caps oversized single line on utf8 boundaries" {
     }
 }
 
+test "url_port parses explicit and default ports" {
+    assert url_port("https://example.com/docs") == 443
+    assert url_port("http://example.com/docs") == 80
+    assert url_port("https://example.com:8443/docs") == 8443
+    assert url_port("http://example.com:8080/page?a=1") == 8080
+}
+
 test "build_catalog creates valid mcp catalog" {
     let catalog = build_catalog()?
     let cfg = mcp.Session.Config.new("blood_rag", "0.2.0")
