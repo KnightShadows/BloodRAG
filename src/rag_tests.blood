@@ -343,6 +343,24 @@ test "reload_from_disk preserves concurrent writes from another client" {
     }
 }
 
+test "extract_html preserves text after bare angle bracket" {
+    let html = "<p>if a < b then stop</p><p>Next line.</p>"
+    let page = extract_html(html)
+    assert page.text.contains("if a < b then stop")
+    assert page.text.contains("Next line.")
+}
+
+test "extract_fetch_result keeps indentation for plain text" {
+    let fetch = FetchResult {
+        url: "https://example.com/script.py",
+        content_type: "text/plain",
+        body: "def f():\r\n    return 1\r\n",
+        is_html: false,
+    }
+    let page = extract_fetch_result(fetch)
+    assert page.text.contains("def f():\n    return 1")
+}
+
 test "is_supported_file checks basename and rejects secret extensions" {
     assert is_supported_file("README.md")
     assert is_supported_file("src/main.blood")
@@ -353,6 +371,9 @@ test "is_supported_file checks basename and rejects secret extensions" {
     assert !is_supported_file("server.pem")
     assert !is_supported_file("private.key")
     assert !is_supported_file(".env")
+    assert !is_supported_file("config/secrets.json")
+    assert !is_supported_file("credentials.json")
+    assert !is_supported_file(".npmrc")
 }
 
 test "remove_sources_batch removes multiple sources in one pass" {

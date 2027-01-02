@@ -110,6 +110,7 @@ pub struct IndexPathResponse {
     pub files_removed: u64
     pub files_skipped: u64
     pub chunks_indexed: u64
+    pub truncated: bool
     pub errors: Vec<str>
 }
 
@@ -189,9 +190,35 @@ pub fn path_basename(p: str) -> str {
     }
 }
 
-/// Returns whether a file path or name has a supported text/code extension.
+/// Returns true if a file basename looks like a common secret/credential file.
+pub fn is_secret_filename(lower_name: str) -> bool {
+    lower_name == ".env"
+        || lower_name.starts_with(".env.")
+        || lower_name == "secrets.json"
+        || lower_name == "secret.json"
+        || lower_name == "credentials.json"
+        || lower_name == "auth.json"
+        || lower_name == "token.json"
+        || lower_name == "secrets.yaml"
+        || lower_name == "secrets.yml"
+        || lower_name == "secrets.toml"
+        || lower_name == "id_rsa"
+        || lower_name == "id_ed25519"
+        || lower_name == ".npmrc"
+        || lower_name == ".pypirc"
+        || lower_name == ".netrc"
+        || lower_name.ends_with(".pem")
+        || lower_name.ends_with(".key")
+        || lower_name.ends_with(".p12")
+        || lower_name.ends_with(".pfx")
+}
+
+/// Returns whether a file path or name has a supported text/code extension (and is not a secret file).
 pub fn is_supported_file(name: str) -> bool {
     let lower = std.text.ascii_lower_str(path_basename(name))
+    if is_secret_filename(lower) {
+        return false
+    }
     lower.ends_with(".md")
         || lower.ends_with(".mdx")
         || lower.ends_with(".txt")
@@ -665,11 +692,13 @@ pub fn handle_tool_call(
             // `rag_clear` or edits are respected immediately.
             let _ = reload_rag_if_changed_or_error(mut store)
             // Read and clean files BEFORE locking so we hold the lock only for reload+apply+save.
+            let truncated = files.len() >= max_files
             let prepared: Vec<PreparedDoc> = []
+            let oversized_remove = Set.new<str>()
             let seen_norm = Set.new<str>()
             let files_unchanged: u64 = 0
             for i in 0..files.len() {
-                let fp = files[i]
+                let fp = std.path.normalize(files[i].replace("\\", "/"))
                 let _ = seen_norm.insert(normalize_for_cmp(fp))
                 let fst = match try std.sys.Fs.stat(fp) {
                     .Ok(s) => s,
@@ -680,6 +709,7 @@ pub fn handle_tool_call(
                     }
                 }
                 if fst.len > MAX_FILE_BYTES {
+                    let _ = oversized_remove.insert(fp.clone())
                     skipped = skipped + 1
                     continue
                 }
@@ -743,6 +773,10 @@ pub fn handle_tool_call(
             for i in 0..prepared.len() {
                 let _ = to_remove.insert(prepared[i].source.clone())
             }
+            let over_keys = oversized_remove.items_view()
+            for i in 0..over_keys.len() {
+                let _ = to_remove.insert(over_keys[i].clone())
+            }
             if st.kind is .Dir {
                 let root_norm = normalize_for_cmp(args.path)
                 for i in 0..store.sources.len() {
@@ -757,10 +791,15 @@ pub fn handle_tool_call(
                     }
                 }
             }
-            // Track which prepared sources previously existed (so emptied files count as removed).
+            // Track which prepared/oversized sources previously existed (so emptied/oversized count as removed).
             let prev_sources = Set.new<str>()
             for i in 0..store.sources.len() {
                 let _ = prev_sources.insert(store.sources[i].source.clone())
+            }
+            for i in 0..over_keys.len() {
+                if prev_sources.contains(over_keys[i]) {
+                    files_removed = files_removed + 1
+                }
             }
             let _ = store.remove_sources_batch(to_remove)
 
@@ -798,6 +837,7 @@ pub fn handle_tool_call(
                 files_removed,
                 files_skipped: skipped,
                 chunks_indexed,
+                truncated,
                 errors,
             })
         }

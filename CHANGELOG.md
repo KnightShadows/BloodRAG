@@ -2,6 +2,17 @@
 
 All notable changes to `blood_rag` are documented here.
 
+## v1.0.6
+
+### Fixed
+- **Create missing parent directory in `acquire_lock()`**: `--index new/sub/index.json` no longer fails with "No such file or directory".
+- **Preserve indentation on plain-text fetches**: `extract_fetch_result()` no longer strips leading spaces from non-HTML responses (e.g. `.py`, YAML, JSON).
+- **Bare `<` in HTML**: `extract_html()` only treats `<` as a tag when followed by an ASCII letter, `/`, `!`, or `?` (`<p>if a < b then stop</p>` keeps "then stop").
+- **Remove stale chunks for oversized (> 2 MiB) files**: `rag_index_path` now deletes previously indexed sources that grew past `MAX_FILE_BYTES`.
+- **Report `truncated` on `max_files`**: `IndexPathResponse` now includes `truncated: bool` when `max_files` stops collection.
+- **Normalize source paths**: `rag_index_path` normalizes `./` and backslashes so relative duplicates don't create duplicate entries.
+- **Skip common secret filenames**: `is_supported_file()` now rejects `secrets.json`, `credentials.json`, `auth.json`, `token.json`, `secrets.yaml`/`yml`/`toml`, `.env.*`, `.npmrc`, `.pypirc`, `.netrc`, `id_rsa`, `id_ed25519`, `.pem`, `.key`, `.p12`, and `.pfx`.
+
 ## v1.0.5
 
 ### Fixed

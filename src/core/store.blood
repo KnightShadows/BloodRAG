@@ -162,6 +162,14 @@ const LOCK_STALE_NS: i64 = 120_000_000_000
 pub fn acquire_lock(
     lock_path: str,
 ) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    match try std.path.parent(lock_path) {
+        .Ok(parent) => {
+            if !parent.is_empty() && parent != "." && !std.sys.Fs.exists(parent)? {
+                std.sys.Fs.make_dir_all(parent)?
+            }
+        }
+        .Err(_) => ()
+    }
     let attempt: u64 = 0
     while true {
         let res = try {

@@ -116,7 +116,7 @@ fn fetch_once(
     std.sys.arg(mut cmd, "--resolve")
     std.sys.arg(mut cmd, "${host}:${port}:${pinned_ip}")
     std.sys.arg(mut cmd, "--user-agent")
-    std.sys.arg(mut cmd, "blood_rag/1.0.5 (local-ai-mcp)")
+    std.sys.arg(mut cmd, "blood_rag/1.0.6 (local-ai-mcp)")
     std.sys.arg(mut cmd, "--write-out")
     std.sys.arg(mut cmd, "${META_MARKER}%{http_code}\n%{content_type}\n%{redirect_url}")
     std.sys.arg(mut cmd, url)
@@ -235,13 +235,14 @@ pub fn fetch_url(
 }
 
 /// Converts a `FetchResult` into cleaned text/Markdown, title, and discovered links.
+/// Plain-text responses (e.g. `.py`, YAML, JSON, Markdown) keep their original indentation.
 pub fn extract_fetch_result(fetch: FetchResult) -> ExtractedPage {
     if fetch.is_html {
         extract_html(fetch.body, fetch.url)
     } else {
         ExtractedPage {
             title: fetch.url.clone(),
-            text: normalize_extracted_text(fetch.body),
+            text: fetch.body.replace("\r\n", "\n"),
             links: [],
         }
     }

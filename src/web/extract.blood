@@ -706,6 +706,23 @@ pub fn extract_html(raw_html: str, base_url: str = "") -> ExtractedPage {
     while i < len {
         let b = raw_html.byte(i)
         if b == 60 {
+            // Only treat '<' as a tag when followed by ASCII letter, '/', '!', or '?'.
+            if i + 1 >= len {
+                if in_title { title_buf.push_byte(b) } else if svg_depth == 0 { text_buf.push_byte(b) }
+                i = i + 1
+                continue
+            }
+            let nb = raw_html.byte(i + 1)
+            let is_tag_start = (nb >= 65 && nb <= 90)
+                || (nb >= 97 && nb <= 122)
+                || nb == 47
+                || nb == 33
+                || nb == 63
+            if !is_tag_start {
+                if in_title { title_buf.push_byte(b) } else if svg_depth == 0 { text_buf.push_byte(b) }
+                i = i + 1
+                continue
+            }
             // HTML comment: <!-- ... -->
             if i + 4 <= len && raw_html[i..i + 4] == "<!--" {
                 let end = match try raw_html.find_from("-->", i + 4) {
