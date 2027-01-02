@@ -73,6 +73,17 @@ jobs:
       - name: Build
         run: blood build blood_rag.main -o ${{ matrix.bin }} --offline
 
-      - name: Run search quality eval
+      - name: Run search quality eval (repo)
         shell: bash
-        run: python3 scripts/eval.py --exe "./${{ matrix.bin }}" --questions eval/questions.json
+        run: python3 scripts/eval.py --exe "./${{ matrix.bin }}" --questions eval/questions.json --min-top1 24 --min-top5 33
+
+      - name: Run search quality eval (unseen pkg/mcp)
+        shell: bash
+        run: |
+          MCP_DIR="${{ runner.temp }}/blood-mcp"
+          rm -rf "$MCP_DIR"
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/anomalyco/blood.git "$MCP_DIR"
+          git -C "$MCP_DIR" fetch --depth 1 origin 8704d0f49fabf3baf8a403126b4621591b710abd
+          git -C "$MCP_DIR" checkout 8704d0f49fabf3baf8a403126b4621591b710abd
+          git -C "$MCP_DIR" sparse-checkout set pkg/mcp
+          python3 scripts/eval.py --exe "./${{ matrix.bin }}" --questions eval/questions_unseen.json --target "$MCP_DIR/pkg/mcp" --min-top1 6 --min-top5 14

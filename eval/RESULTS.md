@@ -2,7 +2,7 @@
 
 ## 1. Repository Eval (35 Questions)
 
-Evaluated with [`scripts/eval.ps1`](../scripts/eval.ps1) against [`eval/questions.json`](questions.json) (35 real questions across `src/`, `README.md`, and `package.blood`).
+Evaluated with [`scripts/eval.py`](../scripts/eval.py) against [`eval/questions.json`](questions.json) (35 real questions across `src/`, `README.md`, and `package.blood`).
 
 | Stage | Top-1 | Top-5 | Notes |
 | --- | ---: | ---: | --- |
@@ -14,7 +14,7 @@ Evaluated with [`scripts/eval.ps1`](../scripts/eval.ps1) against [`eval/question
 
 ## 2. Unseen Codebase Eval (20 Natural-Language Questions, No Tuning)
 
-Evaluated with [`scripts/eval_unseen.ps1`](../scripts/eval_unseen.ps1) against [`eval/questions_unseen.json`](questions_unseen.json) over Blood's `pkg/mcp` package (**81 files, 1,460 chunks**), phrased as a developer would ask before seeing the code:
+Evaluated with [`scripts/eval.py`](../scripts/eval.py) (`--target <path>/pkg/mcp`) against [`eval/questions_unseen.json`](questions_unseen.json) over Blood's `pkg/mcp` package (**81 files, 1,460 chunks**), phrased as a developer would ask before seeing the code:
 
 | Stage | Top-1 | Top-5 |
 | --- | ---: | ---: |

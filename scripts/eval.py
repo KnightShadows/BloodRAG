@@ -15,7 +15,13 @@ def rpc(req_id, method, params=None):
     return json.dumps(msg)
 
 
-def run_eval(exe: str, targets: list[str], questions_path: str) -> int:
+def run_eval(
+    exe: str,
+    targets: list[str],
+    questions_path: str,
+    min_top1: int = 0,
+    min_top5: int = 0,
+) -> int:
     with open(questions_path, "r", encoding="utf-8") as f:
         questions = json.load(f)
 
@@ -78,7 +84,14 @@ def run_eval(exe: str, targets: list[str], questions_path: str) -> int:
             print("Misses:")
             for q, exp, got in misses:
                 print(f"  - {q} -> expected {exp}, got {', '.join(got)}")
-        return 0
+        failed = False
+        if top1 < min_top1:
+            print(f"FAIL: Top-1 {top1} < minimum {min_top1}", file=sys.stderr)
+            failed = True
+        if top5 < min_top5:
+            print(f"FAIL: Top-5 {top5} < minimum {min_top5}", file=sys.stderr)
+            failed = True
+        return 1 if failed else 0
 
 
 def main() -> int:
@@ -86,13 +99,15 @@ def main() -> int:
     parser.add_argument("--exe", default="./blood_rag")
     parser.add_argument("--questions", default="eval/questions.json")
     parser.add_argument("--target", action="append", default=[])
+    parser.add_argument("--min-top1", type=int, default=0)
+    parser.add_argument("--min-top5", type=int, default=0)
     args = parser.parse_args()
     targets = args.target or [
         os.path.abspath("src"),
         os.path.abspath("README.md"),
         os.path.abspath("package.blood"),
     ]
-    return run_eval(args.exe, targets, args.questions)
+    return run_eval(args.exe, targets, args.questions, args.min_top1, args.min_top5)
 
 
 if __name__ == "__main__":
