@@ -298,6 +298,47 @@ test "search limits chunks per source when max_per_source is set" {
     assert unlimited.len() >= 3
 }
 
+test "chunk_size and overlap changes invalidate unchanged check" {
+    let store = RagStore.new("mem.json")
+    let _ = store.upsert_text("a.md", "A", "alpha beta gamma", 1200, 200, 1, 100, 5000)
+    assert store.is_unchanged("a.md", 100, 5000, 1200, 200)
+    assert !store.is_unchanged("a.md", 100, 5000, 800, 200)
+    assert !store.is_unchanged("a.md", 100, 5000, 1200, 100)
+}
+
+test "reload_from_disk preserves concurrent writes from another client" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("blood_rag_merge")?
+        defer {
+            let _ = try std.r#test.TempDir.close(move dir)
+        }
+        let idx_path = std.path.join(dir.path(), "shared.json")
+        let client_a = RagStore.new(idx_path.clone())
+        let client_b = RagStore.new(idx_path.clone())
+
+        let _ = client_a.upsert_text("a.md", "A", "payload alphaonly")
+        client_a.save()?
+
+        // Client B reloads before applying its write so A's document is preserved.
+        client_b.reload_from_disk()?
+        let _ = client_b.upsert_text("b.md", "B", "payload betaonly")
+        client_b.save()?
+
+        let final_store = RagStore.load_or_new(idx_path)?
+        assert final_store.sources.len() == 2
+        assert final_store.search("alphaonly").len() == 1
+        assert final_store.search("betaonly").len() == 1
+    }
+}
+
+test "is_supported_file rejects secret extensions" {
+    assert is_supported_file("README.md")
+    assert is_supported_file("src/main.blood")
+    assert !is_supported_file("server.pem")
+    assert !is_supported_file("private.key")
+    assert !is_supported_file(".env")
+}
+
 test "url_port parses explicit and default ports" {
     assert url_port("https://example.com/docs") == 443
     assert url_port("http://example.com/docs") == 80

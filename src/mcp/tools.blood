@@ -242,6 +242,35 @@ pub fn has_parent_traversal(p: str) -> bool {
     false
 }
 
+/// Returns true if `path` or any of its parent components is a symbolic link.
+/// Prevents symlinked directories inside `--allow-dir` from escaping the allowed root.
+pub fn has_symlink_component(path: str) -> bool needs { std.sys.Fs } {
+    let cur = path.replace("\\", "/")
+    while cur.len() > 1 && cur.ends_with("/") {
+        cur = cur[0..cur.len() - 1].clone()
+    }
+    let steps: u64 = 0
+    while !cur.is_empty() && steps < 64 {
+        let st_opt: Option<std.sys.Stat> = try std.sys.Fs.lstat(cur)
+        if st_opt is .Some(st) {
+            if st.kind is .Symlink {
+                return true
+            }
+        }
+        match try std.path.parent(cur) {
+            .Ok(parent) => {
+                if parent.is_empty() || parent == cur {
+                    break
+                }
+                cur = parent
+            }
+            .Err(_) => break,
+        }
+        steps = steps + 1
+    }
+    false
+}
+
 /// Returns true if `candidate` matches the server's own index or task state files.
 pub fn is_own_state_file(candidate: str, index_path: str, tasks_path: str) -> bool {
     let c = normalize_for_cmp(candidate)
@@ -439,17 +468,46 @@ fn json_text_result<T: std.Json>(value: T) -> mcp.Tool.Result {
     mcp.Tool.Result.text(std.json.encode<T>(value))
 }
 
-fn persist_rag_or_error(store: RagStore) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
-    match try store.save() {
+fn reload_rag_or_error(mut store: RagStore) -> Option<str> needs { std.sys.Fs } {
+    try {
+        store.reload_from_disk()?
+        .None
+    } catch {
+        std.sys.IoError { kind, path } => .Some("failed to reload index '$path': $kind"),
+        std.Malformed { at } => .Some("invalid UTF-8 in index '${store.index_path}' at byte $at"),
+        std.json.Bad { .. } => .Some("corrupt JSON in index '${store.index_path}'"),
+    }
+}
+
+fn reload_tasks_or_error(mut tasks: TaskStore) -> Option<str> needs { std.sys.Fs } {
+    try {
+        tasks.reload_from_disk()?
+        .None
+    } catch {
+        std.sys.IoError { kind, path } => .Some("failed to reload tasks '$path': $kind"),
+        std.Malformed { at } => .Some("invalid UTF-8 in tasks '${tasks.path}' at byte $at"),
+        std.json.Bad { .. } => .Some("corrupt JSON in tasks '${tasks.path}'"),
+    }
+}
+
+fn persist_rag_unlocked(store: RagStore) -> Option<str> needs { std.sys.Fs } {
+    match try store.save_unlocked() {
         .Ok(_) => .None,
         .Err(err) => .Some("failed to save index '${store.index_path}': ${err.kind}"),
     }
 }
 
-fn persist_tasks_or_error(tasks: TaskStore) -> Option<str> needs { std.sys.Fs } {
-    match try tasks.save() {
+fn persist_tasks_unlocked(tasks: TaskStore) -> Option<str> needs { std.sys.Fs } {
+    match try tasks.save_unlocked() {
         .Ok(_) => .None,
         .Err(err) => .Some("failed to save tasks '${tasks.path}': ${err.kind}"),
+    }
+}
+
+fn lock_or_error(lock_path: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+    match try acquire_lock(lock_path) {
+        .Ok(_) => .None,
+        .Err(err) => .Some("failed to acquire lock '$lock_path': ${err.kind}"),
     }
 }
 
@@ -481,6 +539,16 @@ pub fn handle_tool_call(
             let chunk_size = args.chunk_size ?? DEFAULT_CHUNK_SIZE
             let overlap = args.overlap ?? DEFAULT_CHUNK_OVERLAP
             let now_ns = std.time.wall_ns()
+            let lock_path = "${store.index_path}.lock"
+            if lock_or_error(lock_path) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
+            defer {
+                let _ = try std.sys.Fs.remove(lock_path)
+            }
+            if reload_rag_or_error(mut store) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
             let count = store.upsert_text(
                 args.source,
                 title,
@@ -489,7 +557,7 @@ pub fn handle_tool_call(
                 overlap,
                 now_ns,
             )
-            if persist_rag_or_error(store) is .Some(msg) {
+            if persist_rag_unlocked(store) is .Some(msg) {
                 return mcp.Tool.Result.error(msg)
             }
             json_text_result(IndexTextResponse {
@@ -510,6 +578,19 @@ pub fn handle_tool_call(
             if !is_path_allowed(args.path, allowed_dirs) {
                 return mcp.Tool.Result.error("path '${args.path}' is outside allowed folders or contains '..'")
             }
+            if has_symlink_component(args.path) {
+                return mcp.Tool.Result.error("path '${args.path}' contains a symbolic link component")
+            }
+            let lock_path = "${store.index_path}.lock"
+            if lock_or_error(lock_path) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
+            defer {
+                let _ = try std.sys.Fs.remove(lock_path)
+            }
+            if reload_rag_or_error(mut store) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
             let st = match try std.sys.Fs.stat(args.path) {
                 .Ok(s) => s,
                 .Err(err) => {
@@ -522,7 +603,7 @@ pub fn handle_tool_call(
             match st.kind {
                 .Dir => collect_files(args.path, max_files, store.index_path, tasks.path, mut files, mut skipped, mut errors),
                 .File => {
-                    if is_own_state_file(args.path, store.index_path, tasks.path) {
+                    if is_own_state_file(args.path, store.index_path, tasks.path) || !is_supported_file(args.path) {
                         skipped = skipped + 1
                     } else {
                         files.push(args.path.clone())
@@ -551,7 +632,7 @@ pub fn handle_tool_call(
                     skipped = skipped + 1
                     continue
                 }
-                if store.is_unchanged(fp, fst.len, fst.modified.ns) {
+                if store.is_unchanged(fp, fst.len, fst.modified.ns, chunk_size, overlap) {
                     files_unchanged = files_unchanged + 1
                     continue
                 }
@@ -574,6 +655,7 @@ pub fn handle_tool_call(
                     }
                     doc_text = page.text
                 }
+                let had_source = store.sources.len()
                 let added = store.upsert_text(
                     fp,
                     doc_title,
@@ -588,6 +670,9 @@ pub fn handle_tool_call(
                     files_indexed = files_indexed + 1
                     chunks_indexed = chunks_indexed + added
                 } else {
+                    if store.sources.len() < had_source {
+                        files_removed = files_removed + 1
+                    }
                     skipped = skipped + 1
                 }
             }
@@ -612,7 +697,7 @@ pub fn handle_tool_call(
                 }
             }
             if files_indexed > 0 || files_removed > 0 {
-                if persist_rag_or_error(store) is .Some(msg) {
+                if persist_rag_unlocked(store) is .Some(msg) {
                     return mcp.Tool.Result.error(msg)
                 }
             }
@@ -712,7 +797,14 @@ pub fn handle_tool_call(
                 }
             }
             if pages_indexed > 0 {
-                if persist_rag_or_error(store) is .Some(msg) {
+                let lock_path = "${store.index_path}.lock"
+                if lock_or_error(lock_path) is .Some(msg) {
+                    return mcp.Tool.Result.error(msg)
+                }
+                defer {
+                    let _ = try std.sys.Fs.remove(lock_path)
+                }
+                if persist_rag_unlocked(store) is .Some(msg) {
                     return mcp.Tool.Result.error(msg)
                 }
             }
@@ -755,9 +847,19 @@ pub fn handle_tool_call(
                 .Ok(a) => a,
                 .Err(bad) => return mcp.Tool.Result.error(bad.format()),
             }
+            let lock_path = "${store.index_path}.lock"
+            if lock_or_error(lock_path) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
+            defer {
+                let _ = try std.sys.Fs.remove(lock_path)
+            }
+            if reload_rag_or_error(mut store) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
             let removed = store.remove_source(args.source)
             if removed > 0 {
-                if persist_rag_or_error(store) is .Some(msg) {
+                if persist_rag_unlocked(store) is .Some(msg) {
                     return mcp.Tool.Result.error(msg)
                 }
             }
@@ -772,8 +874,15 @@ pub fn handle_tool_call(
                 .Ok(a) => a,
                 .Err(bad) => return mcp.Tool.Result.error(bad.format()),
             }
+            let lock_path = "${store.index_path}.lock"
+            if lock_or_error(lock_path) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
+            defer {
+                let _ = try std.sys.Fs.remove(lock_path)
+            }
             store.clear()
-            if persist_rag_or_error(store) is .Some(msg) {
+            if persist_rag_unlocked(store) is .Some(msg) {
                 return mcp.Tool.Result.error(msg)
             }
             json_text_result(store.stats())
@@ -793,9 +902,19 @@ pub fn handle_tool_call(
             if args.title.trim().is_empty() {
                 return mcp.Tool.Result.error("task title must not be empty")
             }
+            let lock_path = "${tasks.path}.lock"
+            if lock_or_error(lock_path) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
+            defer {
+                let _ = try std.sys.Fs.remove(lock_path)
+            }
+            if reload_tasks_or_error(mut tasks) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
             let now_ns = std.time.wall_ns()
             let task = tasks.create(args.title.trim().clone(), args.notes ?? "", args.source ?? "", now_ns)
-            if persist_tasks_or_error(tasks) is .Some(msg) {
+            if persist_tasks_unlocked(tasks) is .Some(msg) {
                 return mcp.Tool.Result.error(msg)
             }
             json_text_result(task)
@@ -831,10 +950,20 @@ pub fn handle_tool_call(
                 }
                 .None => .None,
             }
+            let lock_path = "${tasks.path}.lock"
+            if lock_or_error(lock_path) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
+            defer {
+                let _ = try std.sys.Fs.remove(lock_path)
+            }
+            if reload_tasks_or_error(mut tasks) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
             let now_ns = std.time.wall_ns()
             match tasks.update(args.id, norm_status, args.notes, args.title, now_ns) {
                 .Some(updated) => {
-                    if persist_tasks_or_error(tasks) is .Some(msg) {
+                    if persist_tasks_unlocked(tasks) is .Some(msg) {
                         return mcp.Tool.Result.error(msg)
                     }
                     json_text_result(updated)
@@ -847,9 +976,19 @@ pub fn handle_tool_call(
                 .Ok(a) => a,
                 .Err(bad) => return mcp.Tool.Result.error(bad.format()),
             }
+            let lock_path = "${tasks.path}.lock"
+            if lock_or_error(lock_path) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
+            defer {
+                let _ = try std.sys.Fs.remove(lock_path)
+            }
+            if reload_tasks_or_error(mut tasks) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
             let deleted = tasks.delete(args.id)
             if deleted {
-                if persist_tasks_or_error(tasks) is .Some(msg) {
+                if persist_tasks_unlocked(tasks) is .Some(msg) {
                     return mcp.Tool.Result.error(msg)
                 }
             }

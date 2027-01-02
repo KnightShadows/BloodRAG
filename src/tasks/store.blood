@@ -55,8 +55,17 @@ pub fn TaskStore.load_or_new(
     }
 }
 
-/// Atomically persists tasks to `store.path`.
-pub fn TaskStore.save(store: TaskStore) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Reloads tasks from disk into `store`.
+pub fn TaskStore.reload_from_disk(
+    mut store: TaskStore,
+) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let fresh = TaskStore.load_or_new(store.path)?
+    store.next_id = fresh.next_id
+    store.tasks = fresh.tasks
+}
+
+/// Atomically persists tasks to `store.path` (caller holds lock when needed).
+pub fn TaskStore.save_unlocked(store: TaskStore) needs { std.sys.Fs } fails { std.sys.IoError } {
     match try std.path.parent(store.path) {
         .Ok(parent) => {
             if !parent.is_empty() && parent != "." && !std.sys.Fs.exists(parent)? {
@@ -71,6 +80,18 @@ pub fn TaskStore.save(store: TaskStore) needs { std.sys.Fs } fails { std.sys.IoE
     }
     let json = std.json.encode<TaskSnapshot>(snap)
     std.sys.Fs.write_atomic(store.path, std.bytes.of_str(json).view_of())?
+}
+
+/// Atomically persists tasks to `store.path` under an exclusive `.lock` file.
+pub fn TaskStore.save(
+    store: TaskStore,
+) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let lock_path = "${store.path}.lock"
+    acquire_lock(lock_path)?
+    defer {
+        let _ = try std.sys.Fs.remove(lock_path)
+    }
+    store.save_unlocked()?
 }
 
 /// Validates and normalizes a task status string.

@@ -2,6 +2,15 @@
 
 All notable changes to `blood_rag` are documented here.
 
+## v1.0.1
+
+### Fixed
+- **Lost writes between clients**: mutating `RagStore` and `TaskStore` tool calls now acquire the exclusive lockfile, reload from disk, apply the change, and save under the lock. Added `TaskStore` locking using the shared `acquire_lock()`.
+- **Symlink escape on `--allow-dir`**: added `has_symlink_component()` using `std.sys.Fs.lstat()` on the target path and parent components to reject symbolic link escapes.
+- **Emptied file content returning after restart**: `rag_index_path` now counts emptied previously indexed sources in `files_removed` so the removal is persisted to disk.
+- **`chunk_size` / `overlap` ignored on unchanged files**: stored `chunk_size` and `overlap` on `SourceSummary`, bumped `INDEX_VERSION` to `4`, and included both in `RagStore.is_unchanged()`.
+- **Security hardening**: passed `-q` (first arg) and `--noproxy '*'` to `curl` so `~/.curlrc` and proxy env vars cannot weaken IP pinning; applied `is_supported_file()` filtering to single-file `rag_index_path` calls (blocks `.pem`, `.key`, `.env`, etc.).
+
 ## v1.0.0 (Stable)
 
 ### Added

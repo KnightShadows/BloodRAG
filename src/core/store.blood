@@ -1,8 +1,8 @@
 /// Persistent local BM25 RAG index store backed by JSON on disk with incremental updates.
 namespace blood_rag
 
-/// Current index file format version (bump whenever tokenizer or chunker output changes).
-pub const INDEX_VERSION: u64 = 3
+/// Current index file format version (bump whenever tokenizer, chunker, or metadata changes).
+pub const INDEX_VERSION: u64 = 4
 
 /// BM25 tuning parameters (standard Okapi BM25 defaults).
 const BM25_K1: f64 = 1.2
@@ -31,6 +31,8 @@ pub struct SourceSummary {
     pub updated_ns: i64
     pub file_size: u64 = 0
     pub file_mtime_ns: i64 = 0
+    pub chunk_size: u64 = 0
+    pub overlap: u64 = 0
 }
 
 /// Serializable index snapshot written to disk.
@@ -114,6 +116,8 @@ pub fn RagStore.load_or_new(
                 updated_ns: cur.updated_ns,
                 file_size: 0,
                 file_mtime_ns: 0,
+                chunk_size: 0,
+                overlap: 0,
             }
         }
     }
@@ -138,7 +142,7 @@ const LOCK_STALE_NS: i64 = 30_000_000_000
 
 /// Acquires an exclusive advisory lockfile using `O_CREAT | O_EXCL` (`OpenHow.CreateNew`).
 /// Recovers automatically from abandoned lockfiles older than `LOCK_STALE_NS`.
-fn acquire_lock(
+pub fn acquire_lock(
     lock_path: str,
 ) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let attempt: u64 = 0
@@ -176,11 +180,24 @@ fn acquire_lock(
     }
 }
 
-/// Atomically writes the current index snapshot to `store.index_path` under an exclusive
-/// `O_CREAT | O_EXCL` lockfile (`<index_path>.lock`).
-pub fn RagStore.save(
+/// Reloads `store` from disk (without acquiring a lock — caller must hold lock if mutating).
+pub fn RagStore.reload_from_disk(
+    mut store: RagStore,
+) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let fresh = RagStore.load_or_new(store.index_path)?
+    store.next_chunk_id = fresh.next_chunk_id
+    store.chunks = fresh.chunks
+    store.sources = fresh.sources
+    store.doc_tfs = fresh.doc_tfs
+    store.doc_freq = fresh.doc_freq
+    store.total_tokens = fresh.total_tokens
+}
+
+/// Atomically writes the current index snapshot to `store.index_path`.
+/// Caller holds the lockfile when performing reload-apply-save transactions.
+pub fn RagStore.save_unlocked(
     store: RagStore,
-) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+) needs { std.sys.Fs } fails { std.sys.IoError } {
     match try std.path.parent(store.index_path) {
         .Ok(parent) => {
             if !parent.is_empty() && parent != "." && !std.sys.Fs.exists(parent)? {
@@ -188,11 +205,6 @@ pub fn RagStore.save(
             }
         }
         .Err(_) => ()
-    }
-    let lock_path = "${store.index_path}.lock"
-    acquire_lock(lock_path)?
-    defer {
-        let _ = try std.sys.Fs.remove(lock_path)
     }
     let snap = IndexSnapshot {
         version: INDEX_VERSION,
@@ -202,6 +214,19 @@ pub fn RagStore.save(
     }
     let json = std.json.encode<IndexSnapshot>(snap)
     std.sys.Fs.write_atomic(store.index_path, std.bytes.of_str(json).view_of())?
+}
+
+/// Atomically writes the current index snapshot to `store.index_path` under an exclusive
+/// `O_CREAT | O_EXCL` lockfile (`<index_path>.lock`).
+pub fn RagStore.save(
+    store: RagStore,
+) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let lock_path = "${store.index_path}.lock"
+    acquire_lock(lock_path)?
+    defer {
+        let _ = try std.sys.Fs.remove(lock_path)
+    }
+    store.save_unlocked()?
 }
 
 /// Adds one chunk's term-frequency map into the global `doc_freq` table.
@@ -266,12 +291,14 @@ fn compute_tf(text: str, title: str) -> Map<str, u64> {
     tf
 }
 
-/// Returns true if `source` is already indexed with the exact same byte length and mtime.
+/// Returns true if `source` is already indexed with the exact same byte length, mtime, and chunk settings.
 pub fn RagStore.is_unchanged(
     store: RagStore,
     source: str,
     file_size: u64,
     file_mtime_ns: i64,
+    chunk_size: u64 = DEFAULT_CHUNK_SIZE,
+    overlap: u64 = DEFAULT_CHUNK_OVERLAP,
 ) -> bool {
     if file_size == 0 && file_mtime_ns == 0 {
         return false
@@ -279,7 +306,10 @@ pub fn RagStore.is_unchanged(
     for i in 0..store.sources.len() {
         let s = store.sources[i]
         if s.source == source {
-            return s.file_size == file_size && s.file_mtime_ns == file_mtime_ns
+            return s.file_size == file_size
+                && s.file_mtime_ns == file_mtime_ns
+                && s.chunk_size == chunk_size
+                && s.overlap == overlap
         }
     }
     false
@@ -334,6 +364,8 @@ pub fn RagStore.upsert_text(
         updated_ns,
         file_size,
         file_mtime_ns,
+        chunk_size,
+        overlap,
     })
     count
 }
