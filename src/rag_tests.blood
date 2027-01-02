@@ -331,9 +331,13 @@ test "reload_from_disk preserves concurrent writes from another client" {
     }
 }
 
-test "is_supported_file rejects secret extensions" {
+test "is_supported_file checks basename and rejects secret extensions" {
     assert is_supported_file("README.md")
     assert is_supported_file("src/main.blood")
+    assert is_supported_file("path/to/Makefile")
+    assert is_supported_file("C:/repo/LICENSE")
+    assert is_supported_file("dir/Dockerfile")
+    assert is_supported_file("dir/README")
     assert !is_supported_file("server.pem")
     assert !is_supported_file("private.key")
     assert !is_supported_file(".env")

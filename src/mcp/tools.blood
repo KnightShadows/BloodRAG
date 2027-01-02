@@ -174,9 +174,24 @@ fn should_skip_dir(name: str) -> bool {
     }
 }
 
-/// Returns whether a file name has a supported text/code extension.
+/// Returns the leaf filename (after the last `/` or `\`).
+pub fn path_basename(p: str) -> str {
+    let s = p.replace("\\", "/")
+    let last: Option<u64> = .None
+    for i in 0..s.len() {
+        if s.byte(i) == 47 {
+            last = .Some(i)
+        }
+    }
+    match last {
+        .Some(pos) => s[pos + 1..s.len()].clone(),
+        .None => s,
+    }
+}
+
+/// Returns whether a file path or name has a supported text/code extension.
 pub fn is_supported_file(name: str) -> bool {
-    let lower = std.text.ascii_lower_str(name)
+    let lower = std.text.ascii_lower_str(path_basename(name))
     lower.ends_with(".md")
         || lower.ends_with(".mdx")
         || lower.ends_with(".txt")
@@ -242,15 +257,34 @@ pub fn has_parent_traversal(p: str) -> bool {
     false
 }
 
-/// Returns true if `path` or any of its parent components is a symbolic link.
-/// Prevents symlinked directories inside `--allow-dir` from escaping the allowed root.
-pub fn has_symlink_component(path: str) -> bool needs { std.sys.Fs } {
+/// Returns true if `path` or any component BELOW the matching allowed directory is a symlink.
+/// Skips ancestor folders above the allowed root (e.g. `/tmp` -> `/private/tmp` on macOS).
+pub fn has_symlink_below_allowed(path: str, allowed_dirs: [str]) -> bool needs { std.sys.Fs } {
+    if allowed_dirs.is_empty() {
+        return false
+    }
+    let norm_path = normalize_for_cmp(path)
+    let matched_root = ""
+    for i in 0..allowed_dirs.len() {
+        let nr = normalize_for_cmp(allowed_dirs[i])
+        if !nr.is_empty() && (norm_path == nr || norm_path.starts_with("${nr}/")) {
+            matched_root = nr
+            break
+        }
+    }
+    if matched_root.is_empty() {
+        return false
+    }
     let cur = path.replace("\\", "/")
     while cur.len() > 1 && cur.ends_with("/") {
         cur = cur[0..cur.len() - 1].clone()
     }
     let steps: u64 = 0
     while !cur.is_empty() && steps < 64 {
+        let norm_cur = normalize_for_cmp(cur)
+        if norm_cur == matched_root || !norm_cur.starts_with("${matched_root}/") {
+            break
+        }
         let st_opt: Option<std.sys.Stat> = try std.sys.Fs.lstat(cur)
         if st_opt is .Some(st) {
             if st.kind is .Symlink {
@@ -507,8 +541,23 @@ fn persist_tasks_unlocked(tasks: TaskStore) -> Option<str> needs { std.sys.Fs } 
 fn lock_or_error(lock_path: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
     match try acquire_lock(lock_path) {
         .Ok(_) => .None,
-        .Err(err) => .Some("failed to acquire lock '$lock_path': ${err.kind}"),
+        .Err(err) => {
+            if err.kind is .Exists {
+                .Some("index is busy (lock held by another process); retry shortly")
+            } else {
+                .Some("failed to acquire lock '$lock_path': ${err.kind}")
+            }
+        }
     }
+}
+
+/// Prepared document ready to apply inside a short critical section.
+priv struct PreparedDoc {
+    source: str
+    title: str
+    text: str
+    file_size: u64
+    file_mtime_ns: i64
 }
 
 fn truncate_utf8(s: str, max_bytes: u64) -> str {
@@ -578,18 +627,8 @@ pub fn handle_tool_call(
             if !is_path_allowed(args.path, allowed_dirs) {
                 return mcp.Tool.Result.error("path '${args.path}' is outside allowed folders or contains '..'")
             }
-            if has_symlink_component(args.path) {
-                return mcp.Tool.Result.error("path '${args.path}' contains a symbolic link component")
-            }
-            let lock_path = "${store.index_path}.lock"
-            if lock_or_error(lock_path) is .Some(msg) {
-                return mcp.Tool.Result.error(msg)
-            }
-            defer {
-                let _ = try std.sys.Fs.remove(lock_path)
-            }
-            if reload_rag_or_error(mut store) is .Some(msg) {
-                return mcp.Tool.Result.error(msg)
+            if has_symlink_below_allowed(args.path, allowed_dirs) {
+                return mcp.Tool.Result.error("path '${args.path}' contains a symbolic link inside allowed directory")
             }
             let st = match try std.sys.Fs.stat(args.path) {
                 .Ok(s) => s,
@@ -611,12 +650,10 @@ pub fn handle_tool_call(
                 }
                 _ => return mcp.Tool.Result.error("'${args.path}' is neither a file nor a directory"),
             }
-            let files_indexed: u64 = 0
-            let files_unchanged: u64 = 0
-            let files_removed: u64 = 0
-            let chunks_indexed: u64 = 0
+            // Read and clean files BEFORE locking so we hold the lock only for reload+apply+save.
+            let prepared: Vec<PreparedDoc> = []
             let seen_norm = Set.new<str>()
-            let now_ns = std.time.wall_ns()
+            let files_unchanged: u64 = 0
             for i in 0..files.len() {
                 let fp = files[i]
                 let _ = seen_norm.insert(normalize_for_cmp(fp))
@@ -655,16 +692,42 @@ pub fn handle_tool_call(
                     }
                     doc_text = page.text
                 }
+                prepared.push(PreparedDoc {
+                    source: fp.clone(),
+                    title: doc_title,
+                    text: doc_text,
+                    file_size: fst.len,
+                    file_mtime_ns: fst.modified.ns,
+                })
+            }
+
+            let lock_path = "${store.index_path}.lock"
+            if lock_or_error(lock_path) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
+            defer {
+                let _ = try std.sys.Fs.remove(lock_path)
+            }
+            if reload_rag_or_error(mut store) is .Some(msg) {
+                return mcp.Tool.Result.error(msg)
+            }
+
+            let files_indexed: u64 = 0
+            let files_removed: u64 = 0
+            let chunks_indexed: u64 = 0
+            let now_ns = std.time.wall_ns()
+            for i in 0..prepared.len() {
+                let doc = prepared[i]
                 let had_source = store.sources.len()
                 let added = store.upsert_text(
-                    fp,
-                    doc_title,
-                    doc_text,
+                    doc.source,
+                    doc.title,
+                    doc.text,
                     chunk_size,
                     overlap,
                     now_ns,
-                    fst.len,
-                    fst.modified.ns,
+                    doc.file_size,
+                    doc.file_mtime_ns,
                 )
                 if added > 0 {
                     files_indexed = files_indexed + 1
@@ -753,13 +816,13 @@ pub fn handle_tool_call(
             let _ = visited.insert(args.url.clone())
             let q_idx: u64 = 0
 
-            let pages_indexed: u64 = 0
-            let chunks_indexed: u64 = 0
+            // Crawl all pages FIRST without holding the lockfile.
+            let crawled: Vec<PreparedDoc> = []
             let indexed_urls: Vec<str> = []
             let errors: Vec<str> = []
             let now_ns = std.time.wall_ns()
 
-            while q_idx < queue.len() && pages_indexed < max_pages {
+            while q_idx < queue.len() && crawled.len() < max_pages {
                 let current_url = queue[q_idx]
                 q_idx = q_idx + 1
                 let fetched = match try fetch_url(current_url) {
@@ -771,18 +834,14 @@ pub fn handle_tool_call(
                 }
                 let page = extract_fetch_result(fetched)
                 let title = if page.title.is_empty() { current_url.clone() } else { page.title }
-                let added = store.upsert_text(
-                    current_url,
-                    title,
-                    page.text,
-                    chunk_size,
-                    overlap,
-                    now_ns,
-                )
-                if added > 0 {
-                    pages_indexed = pages_indexed + 1
-                    chunks_indexed = chunks_indexed + added
-                    indexed_urls.push(current_url.clone())
+                if !page.text.trim().is_empty() {
+                    crawled.push(PreparedDoc {
+                        source: current_url.clone(),
+                        title,
+                        text: page.text.clone(),
+                        file_size: 0,
+                        file_mtime_ns: 0,
+                    })
                 }
                 if max_pages > 1 {
                     for k in 0..page.links.len() {
@@ -796,7 +855,9 @@ pub fn handle_tool_call(
                     }
                 }
             }
-            if pages_indexed > 0 {
+            let pages_indexed: u64 = 0
+            let chunks_indexed: u64 = 0
+            if !crawled.is_empty() {
                 let lock_path = "${store.index_path}.lock"
                 if lock_or_error(lock_path) is .Some(msg) {
                     return mcp.Tool.Result.error(msg)
@@ -804,8 +865,29 @@ pub fn handle_tool_call(
                 defer {
                     let _ = try std.sys.Fs.remove(lock_path)
                 }
-                if persist_rag_unlocked(store) is .Some(msg) {
+                if reload_rag_or_error(mut store) is .Some(msg) {
                     return mcp.Tool.Result.error(msg)
+                }
+                for i in 0..crawled.len() {
+                    let doc = crawled[i]
+                    let added = store.upsert_text(
+                        doc.source,
+                        doc.title,
+                        doc.text,
+                        chunk_size,
+                        overlap,
+                        now_ns,
+                    )
+                    if added > 0 {
+                        pages_indexed = pages_indexed + 1
+                        chunks_indexed = chunks_indexed + added
+                        indexed_urls.push(doc.source.clone())
+                    }
+                }
+                if pages_indexed > 0 {
+                    if persist_rag_unlocked(store) is .Some(msg) {
+                        return mcp.Tool.Result.error(msg)
+                    }
                 }
             }
             json_text_result(IndexUrlResponse {
@@ -821,6 +903,7 @@ pub fn handle_tool_call(
                 .Ok(a) => a,
                 .Err(bad) => return mcp.Tool.Result.error(bad.format()),
             }
+            let _ = reload_rag_or_error(mut store)
             let top_k = std.num.clamp(args.top_k ?? 5, 1, 50)
             let prefix = args.source_prefix ?? ""
             let max_per_source = std.num.clamp(args.max_per_source ?? 1, 0, 50)

@@ -2,6 +2,15 @@
 
 All notable changes to `blood_rag` are documented here.
 
+## v1.0.2
+
+### Fixed
+- **`rag_index_url` reload under lock**: crawls all pages without holding the lock, then locks, reloads from disk, applies pages, and saves.
+- **Short lock hold on `rag_index_path`**: reads, stats, and cleans HTML files before acquiring the lock; holds the lock only for reload + apply + save. Raised stale-lock threshold from 30 s to 120 s and improved busy-lock error message.
+- **`is_supported_file` basename fix**: checks leaf filename so `path/to/Makefile`, `C:/repo/LICENSE`, `dir/Dockerfile`, and `dir/README` work when indexed directly.
+- **Symlink check scope**: `has_symlink_below_allowed()` runs only when `--allow-dir` is set and checks only components below the allowed root (avoids rejecting `/tmp` on macOS).
+- **`rag_search` freshness**: reloads from disk before searching so concurrent clients see newly indexed documents.
+
 ## v1.0.1
 
 ### Fixed
