@@ -456,9 +456,61 @@ fn decode_one_entity(ent: str, mut out: std.bytes.Bytes) -> bool {
         "mdash" => { out.push_str("—"); true }
         "ndash" => { out.push_str("–"); true }
         "hellip" => { out.push_str("..."); true }
-        "copy" => { out.push_str("(c)"); true }
+        "copy" => { out.push_str("©"); true }
+        "reg" => { out.push_str("®"); true }
+        "trade" => { out.push_str("™"); true }
+        "euro" => { out.push_str("€"); true }
+        "pound" => { out.push_str("£"); true }
+        "yen" => { out.push_str("¥"); true }
+        "cent" => { out.push_str("¢"); true }
+        "deg" => { out.push_str("°"); true }
+        "plusmn" => { out.push_str("±"); true }
+        "times" => { out.push_str("×"); true }
+        "divide" => { out.push_str("÷"); true }
+        "middot" => { out.push_str("·"); true }
+        "bull" => { out.push_str("•"); true }
+        "laquo" => { out.push_str("«"); true }
+        "raquo" => { out.push_str("»"); true }
+        "sect" => { out.push_str("§"); true }
+        "para" => { out.push_str("¶"); true }
         "lsquo" | "rsquo" => { out.push_str("'"); true }
         "ldquo" | "rdquo" => { out.push_str("\""); true }
+        "agrave" => { out.push_str("à"); true }
+        "aacute" => { out.push_str("á"); true }
+        "acirc" => { out.push_str("â"); true }
+        "atilde" => { out.push_str("ã"); true }
+        "auml" => { out.push_str("ä"); true }
+        "aring" => { out.push_str("å"); true }
+        "aelig" => { out.push_str("æ"); true }
+        "ccedil" => { out.push_str("ç"); true }
+        "egrave" => { out.push_str("è"); true }
+        "eacute" => { out.push_str("é"); true }
+        "ecirc" => { out.push_str("ê"); true }
+        "euml" => { out.push_str("ë"); true }
+        "igrave" => { out.push_str("ì"); true }
+        "iacute" => { out.push_str("í"); true }
+        "icirc" => { out.push_str("î"); true }
+        "iuml" => { out.push_str("ï"); true }
+        "ntilde" => { out.push_str("ñ"); true }
+        "ograve" => { out.push_str("ò"); true }
+        "oacute" => { out.push_str("ó"); true }
+        "ocirc" => { out.push_str("ô"); true }
+        "otilde" => { out.push_str("õ"); true }
+        "ouml" => { out.push_str("ö"); true }
+        "ugrave" => { out.push_str("ù"); true }
+        "uacute" => { out.push_str("ú"); true }
+        "ucirc" => { out.push_str("û"); true }
+        "uuml" => { out.push_str("ü"); true }
+        "yacute" => { out.push_str("ý"); true }
+        "yuml" => { out.push_str("ÿ"); true }
+        "szlig" => { out.push_str("ß"); true }
+        "Agrave" => { out.push_str("À"); true }
+        "Aacute" => { out.push_str("Á"); true }
+        "Egrave" => { out.push_str("È"); true }
+        "Eacute" => { out.push_str("É"); true }
+        "Ntilde" => { out.push_str("Ñ"); true }
+        "Ouml" => { out.push_str("Ö"); true }
+        "Uuml" => { out.push_str("Ü"); true }
         _ => {
             if ent.starts_with("#x") || ent.starts_with("#X") {
                 if let_hex_code(ent[2..ent.len()], mut out) {
@@ -467,7 +519,7 @@ fn decode_one_entity(ent: str, mut out: std.bytes.Bytes) -> bool {
             } else if ent.starts_with("#") {
                 let parsed: Option<u64> = try std.num.parse_u64(ent[1..ent.len()])
                 if parsed is .Some(cp) {
-                    return push_ascii_or_latin(cp, mut out)
+                    return push_unicode_cp(cp, mut out)
                 }
             }
             false
@@ -493,37 +545,57 @@ fn let_hex_code(hex: str, mut out: std.bytes.Bytes) -> bool {
         }
         val = val * 16 + d
     }
-    push_ascii_or_latin(val, mut out)
+    push_unicode_cp(val, mut out)
 }
 
-fn push_ascii_or_latin(cp: u64, mut out: std.bytes.Bytes) -> bool {
-    if cp >= 32 && cp <= 126 {
+/// Encodes any valid Unicode scalar value (U+0000..U+10FFFF, excluding surrogates) as UTF-8.
+fn push_unicode_cp(cp: u64, mut out: std.bytes.Bytes) -> bool {
+    if cp == 0 || (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF {
+        return false
+    }
+    if cp == 160 {
+        out.push_byte(32)
+        return true
+    }
+    if cp <= 0x7F {
         out.push_byte(cp.to_u8())
         true
-    } else if cp == 9 || cp == 10 || cp == 13 || cp == 160 {
-        out.push_byte(32)
+    } else if cp <= 0x7FF {
+        out.push_byte((0xC0 | (cp >> 6)).to_u8())
+        out.push_byte((0x80 | (cp & 0x3F)).to_u8())
         true
-    } else if cp == 8217 || cp == 8216 {
-        out.push_str("'")
-        true
-    } else if cp == 8220 || cp == 8221 {
-        out.push_str("\"")
-        true
-    } else if cp == 8211 || cp == 8212 {
-        out.push_str("-")
+    } else if cp <= 0xFFFF {
+        out.push_byte((0xE0 | (cp >> 12)).to_u8())
+        out.push_byte((0x80 | ((cp >> 6) & 0x3F)).to_u8())
+        out.push_byte((0x80 | (cp & 0x3F)).to_u8())
         true
     } else {
-        false
+        out.push_byte((0xF0 | (cp >> 18)).to_u8())
+        out.push_byte((0x80 | ((cp >> 12) & 0x3F)).to_u8())
+        out.push_byte((0x80 | ((cp >> 6) & 0x3F)).to_u8())
+        out.push_byte((0x80 | (cp & 0x3F)).to_u8())
+        true
     }
 }
 
-/// Normalizes extracted text by collapsing inline spaces and excess blank lines.
+/// Private sentinel used internally to preserve indentation inside `<pre>` blocks.
+const PRE_LINE_MARKER: str = "\u{0001}P:"
+
+/// Normalizes extracted text by collapsing inline spaces and excess blank lines,
+/// while preserving exact indentation inside `<pre>` code blocks.
 fn normalize_extracted_text(raw: str) -> str {
     let lines = raw.lines()
     let out_lines: Vec<str> = []
     let blank_run: u64 = 0
     for i in 0..lines.len() {
-        let line = collapse_spaces(lines[i].trim())
+        let raw_line = lines[i]
+        if raw_line.starts_with(PRE_LINE_MARKER) {
+            let code = raw_line[PRE_LINE_MARKER.len()..raw_line.len()].clone()
+            blank_run = 0
+            out_lines.push(move code)
+            continue
+        }
+        let line = collapse_spaces(raw_line.trim())
         if line.is_empty() {
             blank_run = blank_run + 1
             if blank_run == 1 && !out_lines.is_empty() {
@@ -627,6 +699,7 @@ pub fn extract_html(raw_html: str, base_url: str = "") -> ExtractedPage {
 
     let svg_depth: u64 = 0
     let in_title = false
+    let in_pre = false
     let len = raw_html.len()
     let i: u64 = 0
 
@@ -673,9 +746,13 @@ pub fn extract_html(raw_html: str, base_url: str = "") -> ExtractedPage {
                         if svg_depth > 0 { svg_depth = svg_depth - 1 }
                     }
                     "title" => { in_title = false }
+                    "pre" => {
+                        in_pre = false
+                        if svg_depth == 0 { text_buf.push_byte(10) }
+                    }
                     "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div"
                     | "section" | "article" | "header" | "footer" | "main"
-                    | "li" | "tr" | "pre" | "blockquote" => {
+                    | "li" | "tr" | "blockquote" => {
                         if svg_depth == 0 { text_buf.push_byte(10) }
                     }
                     _ => ()
@@ -693,12 +770,19 @@ pub fn extract_html(raw_html: str, base_url: str = "") -> ExtractedPage {
                         }
                     }
                     "title" => { in_title = true }
+                    "pre" => {
+                        in_pre = true
+                        if svg_depth == 0 {
+                            text_buf.push_byte(10)
+                            text_buf.push_str(PRE_LINE_MARKER)
+                        }
+                    }
                     "h1" => { if svg_depth == 0 { text_buf.push_str("\n# ") } }
                     "h2" => { if svg_depth == 0 { text_buf.push_str("\n## ") } }
                     "h3" => { if svg_depth == 0 { text_buf.push_str("\n### ") } }
                     "h4" | "h5" | "h6" => { if svg_depth == 0 { text_buf.push_str("\n#### ") } }
                     "li" => { if svg_depth == 0 { text_buf.push_str("\n- ") } }
-                    "br" | "hr" | "p" | "div" | "section" | "article" | "tr" | "pre" | "blockquote" => {
+                    "br" | "hr" | "p" | "div" | "section" | "article" | "tr" | "blockquote" => {
                         if svg_depth == 0 { text_buf.push_byte(10) }
                     }
                     "td" | "th" => { if svg_depth == 0 { text_buf.push_str(" | ") } }
@@ -722,7 +806,12 @@ pub fn extract_html(raw_html: str, base_url: str = "") -> ExtractedPage {
         if in_title {
             title_buf.push_byte(b)
         } else if svg_depth == 0 {
-            text_buf.push_byte(b)
+            if b == 10 && in_pre {
+                text_buf.push_byte(10)
+                text_buf.push_str(PRE_LINE_MARKER)
+            } else {
+                text_buf.push_byte(b)
+            }
         }
         i = i + 1
     }

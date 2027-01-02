@@ -118,6 +118,14 @@ test "validate_public_url blocks private, loopback, link-local, and integer IPs"
 
 test "decode_entities decodes named and numeric entities" {
     assert decode_entities("A &amp; B &lt;tag&gt; &quot;ok&quot; &#39;hi&#39; &#x21;") == "A & B <tag> \"ok\" 'hi' !"
+    assert decode_entities("&#233; &eacute; &#2453;") == "é é ক"
+}
+
+test "extract_html preserves indentation inside pre blocks" {
+    let html = "<p>Example:</p><pre>def greet(name):\n    if name:\n        return name</pre><p>Done.</p>"
+    let page = extract_html(html)
+    assert page.text.contains("def greet(name):\n    if name:\n        return name")
+    assert page.text.contains("Done.")
 }
 
 test "extract_html preserves text after script containing angle brackets" {

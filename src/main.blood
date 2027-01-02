@@ -2,7 +2,7 @@
 namespace blood_rag
 
 /// Current server version advertised over MCP and `--version`.
-pub const SERVER_VERSION: str = "1.0.3"
+pub const SERVER_VERSION: str = "1.0.4"
 
 /// Default filename used when neither `--index` nor `BLOOD_RAG_INDEX` is set.
 pub const DEFAULT_INDEX_PATH: str = "blood_rag_index.json"

@@ -697,7 +697,14 @@ pub fn handle_tool_call(
                     }
                 }
                 let lower_fp = std.text.ascii_lower_str(fp)
-                let doc_title = fp.clone()
+                // Use path relative to the indexed root as the title so parent folder names
+                // (e.g. `/payments/repo/src/logging.blood`) don't bias BM25 ranking.
+                let doc_title = if st.kind is .Dir {
+                    let rel = std.path.relative(args.path, fp)
+                    if rel.is_empty() { path_basename(fp) } else { rel.replace("\\", "/") }
+                } else {
+                    path_basename(fp)
+                }
                 let doc_text = content.clone()
                 if lower_fp.ends_with(".html") || lower_fp.ends_with(".htm") {
                     let page = extract_html(content)
@@ -1029,6 +1036,7 @@ pub fn handle_tool_call(
                 .Ok(a) => a,
                 .Err(bad) => return mcp.Tool.Result.error(bad.format()),
             }
+            let _ = reload_tasks_or_error(mut tasks)
             let filter = match args.status {
                 .Some(s) => match normalize_task_status(s) {
                     .Some(norm) => norm,

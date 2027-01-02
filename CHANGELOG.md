@@ -2,6 +2,14 @@
 
 All notable changes to `blood_rag` are documented here.
 
+## v1.0.4
+
+### Fixed
+- **`task_list` freshness**: reloads tasks from disk before listing so tasks created by other clients appear immediately.
+- **Full UTF-8 HTML entity decoding**: decodes arbitrary Unicode numeric references (`&#233;` → `é`, `&#2453;` → `ক`, etc.) and common named Latin-1 entities (`&eacute;`, `&ntilde;`, `&euro;`, etc.).
+- **Preserve `<pre>` indentation**: keeps exact leading spaces inside `<pre>` code blocks so Python/YAML/code docs remain intact.
+- **Relative path titles**: `rag_index_path` now titles files with their path relative to the indexed directory (or basename for single files) so parent folder names no longer bias BM25 ranking.
+
 ## v1.0.3
 
 ### Fixed
